@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+*.egg-info/
+dist/
+build/
+
+# Environment
+#.env
+
+# Evaluation outputs (auto-generated)
+evaluations/
+
+# Editor
+.vscode/
+.idea/
+
+# OS
+.DS_Store
