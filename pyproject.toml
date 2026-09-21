@@ -7,3 +7,12 @@ requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.13.5",
 ]
+
+[project.scripts]
+sandbox = "sandbox.__main__:main"
+
+[tool.uv]
+package = true
+
+[tool.setuptools.packages.find]
+include = ["sandbox*", "agent*"]
