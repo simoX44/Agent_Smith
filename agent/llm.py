@@ -21,7 +21,7 @@ class LLMProvider:
 
 
     def complete(self, messages: list, tools: Optional[list] = None) -> Dict[str, Any]:
-        
+
 
         for attempt in range(len(self.api_keys_loaded) + 1):
             self.api_key = next(self.all_api_keys)[1]
