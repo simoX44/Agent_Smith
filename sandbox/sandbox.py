@@ -1,11 +1,13 @@
 from sandbox.config import SandboxConfig
-from typing import List, Any
+from typing import Any, Callable
 import builtins
 import importlib
 import sys
 import io
 import resource
 import signal
+from multiprocessing.connection import Connection
+from sandbox.mcp_client import MCPClient
 
 
 class FinalAnswerException(Exception):
@@ -23,11 +25,56 @@ def final_answer(solution: Any) -> None:
 
 
 class Sandbox:
-    def __init__(self, config: SandboxConfig) -> None:
+    def __init__(self, config: SandboxConfig,
+                 mcp_client: MCPClient | None = None) -> None:
         self.config = config
+        self.mcp_client = mcp_client
+        self.tools: list[dict[str, Any]] | None = None
 
+        if self.mcp_client:
+            self.tools = self.mcp_client.list_tools()
+        self.connection : Connection | None = None
+    
+
+    def make_callable(self, tool_name: str) -> Callable:
+        """ Make a callable function for the given
+            tool name that calls the MCP client."""
+        def wrapper(**kwargs: Any):
+            if self.connection is None:
+                raise ValueError("Sandbox connection is not initialized.")
+            
+            remaining_time = signal.alarm(0)
+            try:
+                self.connection.send({
+                    "type": "mcp_call",
+                    "tool_name": tool_name,
+                    "arguments": kwargs,
+                })
+
+                response = self.connection.recv()
+                return response
+
+            finally:
+                if remaining_time > 0:
+                    signal.alarm(remaining_time)
+
+        return wrapper
+
+    def get_tools(self) -> dict[str, object]:
+        """ Get a dictionary of tool names to callable functions
+            that call the MCP client.""" 
+
+        if self.tools == None:
+            raise ValueError("Tools are not available.")
+
+        tools: dict[str, object] = {}
+        for tool in self.tools:
+            tools[tool["name"]] = self.make_callable(tool["name"])
+        
+        return tools
 
     def _make_safe_import(self):
+        """ Create a safe import function that only allows imports"""
         allowed_imports = self.config.authorized_imports
 
         def safe_import(name, *args, **kwargs):
@@ -70,11 +117,13 @@ class Sandbox:
             for name, func in vars(builtins).items()
             if name not in BLOCKED
         }
-
         # then add your safe_import back
         safe_builtins["__import__"] = self._make_safe_import()
-        safe_globals = {"__builtins__": safe_builtins}
+        safe_globals: dict[str, Any] = {"__builtins__": safe_builtins}
         safe_globals["final_answer"] = final_answer # type: ignore
+        
+        if self.tools is not None:
+            safe_globals.update(self.get_tools()) 
         # Convert MB to bytes
         limit = self.config.max_memory_mb * 1024 * 1024
 

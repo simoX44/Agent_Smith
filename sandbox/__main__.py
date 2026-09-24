@@ -3,7 +3,10 @@ from sandbox.config import SandboxConfig
 from sandbox.sandbox import Sandbox
 import json
 import sys
-
+from sandbox.mcp_client import MCPClient
+from multiprocessing.connection import Connection
+from multiprocessing import Process, Pipe
+import os
 
 def read_config(config_file: str) -> SandboxConfig:
     """Read the configuration file and return a SandboxConfig object."""
@@ -15,9 +18,27 @@ def read_config(config_file: str) -> SandboxConfig:
     except Exception as e:
         raise ValueError(f"Error reading configuration file: {e}")
 
+def run_sandbox(
+    sandbox: Sandbox,
+    code: str,
+    connection: Connection
+) -> None:
+    #print(f"CHILD PID: {os.getpid()}")
+    sandbox.connection = connection
+    result = sandbox.execute(code)
+
+    connection.send(
+        {
+            "type": "result",
+            "result": result
+        }
+    )
+    connection.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description="Sandbox CLI")
-    
+
     parser.add_argument(
         "config_file",
         nargs="?",
@@ -47,8 +68,44 @@ def main():
     except Exception as e:
         raise ValueError(f"{e}")
 
+    mcp_client = None
+    if args.mcp_stdio:
+        mcp_client = MCPClient(args.mcp_stdio)
+        mcp_client.start()
+
     code = sys.stdin.read()
-    result =  Sandbox(config).execute(code)
+    # create a pipe for inter-process communication
+    parent_conn, child_conn = Pipe()
+    sandbox = Sandbox(config, mcp_client)
+    # run the sandbox in a separate process
+    process = Process(target=run_sandbox, args=(sandbox, code, child_conn))
+    #print(f"MAIN PID: {os.getpid()}")
+    process.start()
+
+    # wait for the result from the sandbox process
+    while True:
+        message = parent_conn.recv()
+
+        if message["type"] == "mcp_call":
+            if mcp_client is None:
+                raise ValueError("MCP client is not initialized.")
+
+            response = mcp_client.call_tool(
+                message["tool_name"],
+                message["arguments"]
+            )
+
+            parent_conn.send(response)
+
+        elif message["type"] == "result":
+            result = message["result"]
+            break
+
+    process.join() 
+    
+    if result is None:
+        return f"No result returned from sandbox execution."
+
     print(result)
 
 
@@ -57,6 +114,6 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as e:
-        print(f"Error: {e}")
+        print(f"{e}")
         #print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
