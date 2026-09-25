@@ -157,7 +157,7 @@ class Sandbox:
             return f"final_answer: {e.solution}"
         
         except Exception as e:
-            return f"error: {str(e)}"
+            return f"error: {type(e).__name__}: {str(e)}" 
 
         finally:
             # reset stdout to its original state in case of an error

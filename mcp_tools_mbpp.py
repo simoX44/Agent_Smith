@@ -3,7 +3,6 @@ import sys
 from agent.models import MBPPTaskInput
 from tools.run_test import run_test
 
-
 def send_response(message_id: str, result: dict) -> None:
     response = {
         "jsonrpc": "2.0",
@@ -12,6 +11,15 @@ def send_response(message_id: str, result: dict) -> None:
     }
     print(json.dumps(response))
     sys.stdout.flush()
+
+
+
+class MBPPTool:
+    def __init__(self, task_input: MBPPTaskInput):
+        self.task_input = task_input
+
+    def run_tests(self, solution: str) -> dict:
+        return run_test(solution, self.task_input)
 
 
 def main() -> None:
@@ -29,9 +37,13 @@ def main() -> None:
         task_input = MBPPTaskInput(**task)
     
     except Exception as e:
-        print(f"Error reading or parsing input file: {e}")
+        print(f"qeustionError reading or parsing input file: {e}", file=sys.stderr)
         sys.exit(1)
 
+    tool = MBPPTool(task_input)
+    tools = {
+        "run_tests": tool.run_tests
+    }
     
     for line in sys.stdin:
         line = line.strip()
@@ -71,15 +83,20 @@ def main() -> None:
             params = message.get("params", {})
             tool_name = params.get("name")
             arguments = params.get("arguments", {})
-            solution_code = arguments.get("solution", "")
 
-            if not solution_code:
-                send_response(msg_id, {"error": "No solution code provided"})
+            function = tools.get(tool_name)
+
+            if function is None:
+                send_response(msg_id, {"error": f"Tool '{tool_name}' not found"})
+                continue
+            try:
+                result = function(**arguments)
+
+            except TypeError as e:
+                send_response(msg_id, {"error": f"Invalid arguments: {e}"})
                 continue
 
-            test_results = run_test(solution_code, task_input)
-
-            send_response(msg_id, test_results)
+            send_response(msg_id, result) 
 
 
 

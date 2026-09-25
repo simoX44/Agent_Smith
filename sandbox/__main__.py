@@ -36,7 +36,7 @@ def run_sandbox(
     connection.close()
 
 
-def main():
+def run() -> int:
     parser = argparse.ArgumentParser(description="Sandbox CLI")
 
     parser.add_argument(
@@ -104,16 +104,21 @@ def main():
     process.join() 
     
     if result is None:
-        return f"No result returned from sandbox execution."
+        print(f"No result returned from sandbox execution.")
+        return 1
 
     print(result)
+    return 0
+
+
+def main() -> int:
+    try:
+        return run()
+    except Exception as e:
+        print(f"{e}", file=sys.stderr)
+        return 1
 
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception as e:
-        print(f"{e}")
-        #print(f"Error: {e}", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main())

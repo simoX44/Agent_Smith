@@ -46,6 +46,12 @@ class MCPClient:
             raise Exception("Process stdout is not available")
 
         response_line = self.prosess.stdout.readline()
+        if not response_line:
+            server_stderr = ""
+            if self.prosess.stderr is not None:
+                server_stderr = self.prosess.stderr.read()
+            raise Exception(f"No response from MCP server. Server stderr: {server_stderr}")
+
         response = json.loads(response_line)
 
         return response
