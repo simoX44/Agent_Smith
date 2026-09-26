@@ -2,6 +2,10 @@ import json
 import sys
 from agent.models import MBPPTaskInput
 from tools.run_test import run_test
+import inspect
+from mcp.server import MCPServer
+
+mcp = MCPServer("Agent Smith MBPP")
 
 def send_response(message_id: str, result: dict) -> None:
     response = {
@@ -90,10 +94,18 @@ def main() -> None:
                 send_response(msg_id, {"error": f"Tool '{tool_name}' not found"})
                 continue
             try:
-                result = function(**arguments)
-
+                inspect.signature(function).bind(**arguments)
             except TypeError as e:
                 send_response(msg_id, {"error": f"Invalid arguments: {e}"})
+                continue
+            
+            try:
+                result = function(**arguments)
+            
+            except Exception as e:
+                send_response(msg_id,
+                              {f"Error": f"executing tool '{tool_name}'"
+                              f"{type(e).__name__}: {e}"})
                 continue
 
             send_response(msg_id, result) 
