@@ -2,26 +2,18 @@ import json
 import sys
 from agent.models import MBPPTaskInput
 from tools.run_test import run_test
-from mcp.server import MCPServer
-
-mcp = MCPServer("Agent Smith MBPP")
-
-def send_response(message_id: str, result: dict) -> None:
-    response = {
-        "jsonrpc": "2.0",
-        "id": message_id,
-        "result": result
-    }
-    print(json.dumps(response))
-    sys.stdout.flush()
+from fastmcp import FastMCP
 
 
+
+mcp = FastMCP("Agent-smith")
 
 class MBPPTool:
     def __init__(self, task_input: MBPPTaskInput):
         self.task_input = task_input
 
     def run_tests(self, solution: str) -> dict:
+        """Run the candidate solution against the current MBPP task tests."""
         return run_test(solution, self.task_input)
 
 
@@ -38,15 +30,18 @@ def main() -> None:
             task = json.load(f)
 
         task_input = MBPPTaskInput(**task)
-    
+        
+        tool = MBPPTool(task_input) 
+        # Add the run_tests tool to the MCP framework to allow the agent to call it
+        mcp.add_tool(tool.run_tests)
+        
+        # Run the server to handle requests from the MCP framework
+        mcp.run()
+
     except Exception as e:
         print(f"Error reading or parsing input file: {e}", file=sys.stderr)
         sys.exit(1)
 
-    tool = MBPPTool(task_input)
-    mcp.add_tool(tool.run_tests)
-
-    mcp.run(transport="stdio")
 
 
 

@@ -34,7 +34,7 @@ class Sandbox:
         if self.mcp_client:
             self.tools = self.mcp_client.list_tools()
         self.connection : Connection | None = None
-    
+
 
     def make_callable(self, tool_name: str) -> Callable:
         """ Make a callable function for the given

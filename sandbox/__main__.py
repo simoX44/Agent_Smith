@@ -73,6 +73,10 @@ def run() -> int:
         mcp_client = MCPClient(args.mcp_stdio)
         mcp_client.start()
 
+    elif args.mcp_server:
+        mcp_client = MCPClient(args.mcp_server)
+        mcp_client.start()
+
     code = sys.stdin.read()
     # create a pipe for inter-process communication
     parent_conn, child_conn = Pipe()
@@ -83,31 +87,38 @@ def run() -> int:
     process.start()
 
     # wait for the result from the sandbox process
-    while True:
-        message = parent_conn.recv()
 
-        if message["type"] == "mcp_call":
-            if mcp_client is None:
-                raise ValueError("MCP client is not initialized.")
+    try:
+        while True:
+            message = parent_conn.recv()
 
-            response = mcp_client.call_tool(
-                message["tool_name"],
-                message["arguments"]
-            )
+            if message["type"] == "mcp_call":
+                if mcp_client is None:
+                    raise ValueError("MCP client is not initialized.")
 
-            parent_conn.send(response)
+                response = mcp_client.call_tool(
+                    message["tool_name"],
+                    message["arguments"]
+                )
 
-        elif message["type"] == "result":
-            result = message["result"]
-            break
+                parent_conn.send(response)
 
-    process.join() 
-    
-    if result is None:
-        print(f"No result returned from sandbox execution.")
-        return 1
+            elif message["type"] == "result":
+                result = message["result"]
+                break
 
-    print(result)
+        process.join() 
+        
+        if result is None:
+            print(f"No result returned from sandbox execution.")
+            return 1
+
+        print(result)
+   
+    finally:
+        if mcp_client is not None:
+            mcp_client.stop()
+
     return 0
 
 

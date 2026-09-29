@@ -1,10 +1,10 @@
 {
-  "task_id": 140,
-  "task_definition": "Write a function to extract elements that occur singly in the given tuple list.",
-  "function_definition": "def extract_singly(test_list):",
+  "task_id": 106,
+  "task_definition": "Write a function to add the given list to the given tuples.",
+  "function_definition": "def add_lists(test_list, test_tup):",
   "test_imports": [],
   "test_list": [
-    "assert set(extract_singly([(1, 2, 3), (4, 2, 3), (7, 8)])) == set([1, 2, 3, 4, 7, 8])",
-    "assert set(extract_singly([(7, 8, 9), (10, 11, 12), (10, 11)])) == set([7, 8, 9, 10, 11, 12])"
+    "assert add_lists([6, 7, 8], (10, 11)) == (10, 11, 6, 7, 8)",
+    "assert add_lists([7, 8, 9], (11, 12)) == (11, 12, 7, 8, 9)"
   ]
 }

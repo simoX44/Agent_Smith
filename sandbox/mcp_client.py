@@ -1,107 +1,165 @@
-from typing import Any
+import asyncio
 import shlex
 import threading
-import asyncio
-from mcp import Client, StdioServerParameters
+from concurrent.futures import Future
+from typing import Any
 
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
 
 
 class MCPClient:
-    def __init__(self, command: str) -> None:
-        self.command: list = shlex.split(command)
+    def __init__(self, server: str, timeout: float = 30.0, 
+                 init_timeout: float = 10.0) -> None:
         
-        if not self.command:
-            raise ValueError("Command cannot be empty")
-       
-        # Initialize the arguments for the MCP client
-        self.server_params = StdioServerParameters(
-            command=self.command[0],
-            args = self.command[1:]
-        )
-        # clreate event loop object and thread for running the loop
+        self.server = server
+        self.timeout = timeout
+        self.init_timeout = init_timeout
+
+        self.transport = self._build_transport(server)
+
         self.loop = asyncio.new_event_loop()
         self.thread = threading.Thread(
-            target=self.loop.run_forever,
-            daemon=True
+            target=self._run_loop,
+            daemon=True,
         )
-        # create a client object for communicating with the MCP server
+
+        self.client: Client | None = None
+        self.stop_event: asyncio.Event | None = None
+
         self.start_event = threading.Event()
-        # start the thread for running the event loop
-        self.thread.start()
+        self.client_future: Future[None] | None = None
 
-    
+        self.started = False
+
+    def _build_transport(self, server: str) -> Any:
+        # HTTP / Streamable HTTP
+        if server.startswith(("http://", "https://")):
+            return server
+
+        # stdio
+        command = shlex.split(server)
+
+        if not command:
+            raise ValueError("MCP server command cannot be empty.")
+
+        return StdioTransport(
+            command=command[0],
+            args=command[1:],
+            keep_alive=False,
+        )
+
+    def _run_loop(self) -> None:
+        asyncio.set_event_loop(self.loop)
+        self.loop.run_forever()
+
     async def _run_client(self) -> None:
-
         self.stop_event = asyncio.Event()
-        async with Client(self.server_params) as client:
+
+        async with Client(
+            self.transport,
+            timeout=self.timeout,
+            init_timeout=self.init_timeout,
+        ) as client:
             self.client = client
-            self.ready_event.set()  # Signal that the client is ready
+
+            # Tell synchronous start() that MCP is ready.
+            self.start_event.set()
+
+            # Keep Client context alive.
             await self.stop_event.wait()
 
+        self.client = None
+
     def start(self) -> None:
+        if self.started:
+            raise RuntimeError("MCP client is already started.")
+
+        self.thread.start()
+
         self.client_future = asyncio.run_coroutine_threadsafe(
             self._run_client(),
             self.loop,
         )
 
+        # If startup crashes, also wake start().
         self.client_future.add_done_callback(
             lambda _: self.start_event.set()
         )
 
         self.start_event.wait()
 
+        # If _run_client ended during startup, propagate its error.
         if self.client_future.done():
-            self.client_future.result() 
+            self.client_future.result()
 
-    def stop(self) -> None:
-        
-        self.loop.call_soon_threadsafe(self.stop_event.set)
-        self.client_future.result()
-
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-    
+        self.started = True
 
     def list_tools(self) -> list[dict[str, Any]]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
         future = asyncio.run_coroutine_threadsafe(
             self.client.list_tools(),
-            self.loop
+            self.loop,
         )
-        return future.result()
 
-    def call_tool(self, tool_name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        
+        tools = future.result(timeout=self.timeout)
+
+        return [
+            tool.model_dump()
+            for tool in tools
+        ]
+
+    def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> Any:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
         future = asyncio.run_coroutine_threadsafe(
-            self.client.call_tool(tool_name, arguments),
-            self.loop
+            self.client.call_tool(
+                tool_name,
+                arguments,
+                timeout=self.timeout,
+            ),
+            self.loop,
         )
-        return future.result()
-    
 
+        result = future.result(timeout=self.timeout + 1)
 
-# if __name__ == "__main__":
-#     client = MCPClient(
-#         "uv run python mcp_tools_mbpp.py task.json"
-#     )
-#
-#     client.start()
-#
-#     response = client.send_request(
-#         method="tools/list",
-#         params=None,
-#     )
-#
-#     print(response)
-#
-#     response2 = client.call_tool(
-#         "run_tests",
-#         {
-#             "solution": """
-# def count_no_of_ways(n, k):
-#     return 0
-# """
-#         },
-#     )
-#     print("--------------------\n")
-#     print(response2)
+        # FastMCP gives us the original parsed Python result here.
+        if result.data is not None:
+            return result.data
+
+        # Generic fallback for MCP servers returning only content blocks.
+        return [
+            block.model_dump()
+            if hasattr(block, "model_dump")
+            else block
+            for block in result.content
+        ]
+
+    def stop(self) -> None:
+        if not self.started:
+            return
+
+        if self.stop_event is not None:
+            self.loop.call_soon_threadsafe(
+                self.stop_event.set
+            )
+
+        if self.client_future is not None:
+            self.client_future.result()
+
+        self.loop.call_soon_threadsafe(
+            self.loop.stop
+        )
+
+        self.thread.join()
+        self.loop.close()
+
+        self.started = False
 
