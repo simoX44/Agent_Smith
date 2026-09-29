@@ -4,9 +4,6 @@ from sandbox.sandbox import Sandbox
 import json
 import sys
 from sandbox.mcp_client import MCPClient
-from multiprocessing.connection import Connection
-from multiprocessing import Process, Pipe
-import os
 
 def read_config(config_file: str) -> SandboxConfig:
     """Read the configuration file and return a SandboxConfig object."""
@@ -18,22 +15,7 @@ def read_config(config_file: str) -> SandboxConfig:
     except Exception as e:
         raise ValueError(f"Error reading configuration file: {e}")
 
-def run_sandbox(
-    sandbox: Sandbox,
-    code: str,
-    connection: Connection
-) -> None:
-    #print(f"CHILD PID: {os.getpid()}")
-    sandbox.connection = connection
-    result = sandbox.execute(code)
 
-    connection.send(
-        {
-            "type": "result",
-            "result": result
-        }
-    )
-    connection.close()
 
 
 def run() -> int:

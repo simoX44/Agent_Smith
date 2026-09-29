@@ -30,18 +30,17 @@ def main() -> None:
             task = json.load(f)
 
         task_input = MBPPTaskInput(**task)
-        
-        tool = MBPPTool(task_input) 
-        # Add the run_tests tool to the MCP framework to allow the agent to call it
-        mcp.add_tool(tool.run_tests)
-        
-        # Run the server to handle requests from the MCP framework
-        mcp.run()
 
     except Exception as e:
         print(f"Error reading or parsing input file: {e}", file=sys.stderr)
         sys.exit(1)
+    
+    tool = MBPPTool(task_input) 
 
+    mcp.add_tool(tool.run_tests)
+    
+    # Run the server to handle requests from the MCP framework
+    mcp.run()
 
 
 

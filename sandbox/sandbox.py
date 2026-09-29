@@ -4,9 +4,13 @@ import builtins
 import importlib
 import sys
 import io
+
 import resource
 import signal
+
 from multiprocessing.connection import Connection
+from multiprocessing import Process, Pipe
+
 from sandbox.mcp_client import MCPClient
 
 
@@ -25,18 +29,118 @@ def final_answer(solution: Any) -> None:
 
 
 class Sandbox:
-    def __init__(self, config: SandboxConfig,
-                 mcp_client: MCPClient | None = None) -> None:
+    def __init__(
+        self,
+        config: SandboxConfig,
+        mcp_stdio: str | None = None,
+        mcp_server: str | None = None,
+    ) -> None:
+        if mcp_stdio and mcp_server:
+            raise ValueError(
+                "Use either mcp_stdio or mcp_server, not both."
+            )
+
         self.config = config
-        self.mcp_client = mcp_client
+        self.mcp_stdio = mcp_stdio
+        self.mcp_server = mcp_server
+
+        self.mcp_client: MCPClient | None = None
         self.tools: list[dict[str, Any]] | None = None
+        self.connection: Connection | None = None
+        self.started = False
 
-        if self.mcp_client:
+    def start(self) -> None:
+        if self.started:
+            return
+
+        target = self.mcp_stdio or self.mcp_server
+
+        if target is not None:
+            self.mcp_client = MCPClient(target)
+            self.mcp_client.start()
+
+            # Discover tools from connected MCP server
             self.tools = self.mcp_client.list_tools()
-        self.connection : Connection | None = None
 
+        self.started = True
 
-    def make_callable(self, tool_name: str) -> Callable:
+    def close(self) -> None:
+
+        if self.mcp_client is not None:
+            self.mcp_client.stop()
+            self.mcp_client = None
+
+        self.tools = None
+        self.started = False
+    
+    def _child_entry(self, code: str, connection: Connection) -> None:
+        
+        #print(f"CHILD PID: {os.getpid()}")
+        self.connection = connection
+        result = self._execute(code)
+
+        connection.send(
+            {
+                "type": "result",
+                "result": result
+            }
+        )
+        connection.close() 
+
+    def run(self, code: str) -> str:
+        
+        if not self.started:
+            raise RuntimeError("Sandbox is not started.") 
+            
+        # create a pipe for inter-process communication
+        parent_conn, child_conn = Pipe()
+        # run the sandbox in a separate process
+        process = Process(target=self._child_entry, args=(code, child_conn))
+        #print(f"MAIN PID: {os.getpid()}")
+        process.start()
+        # wait for the result from the sandbox process
+
+        while True:
+            message = parent_conn.recv()
+
+            if message["type"] == "mcp_call":
+
+                if self.mcp_client is None:
+                    parent_conn.send({
+                        "type": "mcp_error",
+                        "error": "MCP client is not initialized.",
+                    })
+                    continue 
+
+                try:
+                    response = self.mcp_client.call_tool(
+                        message["tool_name"],
+                        message["arguments"]
+                    )
+
+                    parent_conn.send({
+                        "type": "mcp_response",
+                        "result": response,
+                    })
+
+                except Exception as e:
+                    parent_conn.send({
+                        "type": "mcp_error",
+                        "error": str(e),
+                    }) 
+
+            elif message["type"] == "result":
+                result = message["result"]
+                break
+
+        process.join() 
+        
+        if result is None:
+            result = f"No result returned from sandbox execution."
+
+        return result
+
+    def _make_callable(self, tool_name: str) -> Callable:
         """ Make a callable function for the given
             tool name that calls the MCP client."""
         def wrapper(**kwargs: Any):
@@ -52,7 +156,14 @@ class Sandbox:
                 })
 
                 response = self.connection.recv()
-                return response
+
+                if response.get("type") == "mcp_error":
+                    raise RuntimeError(response["error"])
+
+                if response.get("type") == "mcp_response":
+                    return response["result"]
+
+                raise RuntimeError("Invalid response from sandbox parent.") 
 
             finally:
                 if remaining_time > 0:
@@ -60,7 +171,7 @@ class Sandbox:
 
         return wrapper
 
-    def get_tools(self) -> dict[str, object]:
+    def _get_tools(self) -> dict[str, object]:
         """ Get a dictionary of tool names to callable functions
             that call the MCP client.""" 
 
@@ -69,7 +180,7 @@ class Sandbox:
 
         tools: dict[str, object] = {}
         for tool in self.tools:
-            tools[tool["name"]] = self.make_callable(tool["name"])
+            tools[tool["name"]] = self._make_callable(tool["name"])
         
         return tools
 
@@ -89,7 +200,7 @@ class Sandbox:
         
         return safe_import
 
-    def execute(self, code: str) -> str:
+    def _execute(self, code: str) -> str:
         """
         Execute the given code in a sandboxed environment.
         Returns a dictionary with the execution result or error.
@@ -123,7 +234,7 @@ class Sandbox:
         safe_globals["final_answer"] = final_answer # type: ignore
         
         if self.tools is not None:
-            safe_globals.update(self.get_tools()) 
+            safe_globals.update(self._get_tools()) 
         # Convert MB to bytes
         limit = self.config.max_memory_mb * 1024 * 1024
 
@@ -157,7 +268,7 @@ class Sandbox:
             return f"final_answer: {e.solution}"
         
         except Exception as e:
-            return f"error: {type(e).__name__}: {str(e)}" 
+            return f"error: {type(e).__name__}: {str(e)}"
 
         finally:
             # reset stdout to its original state in case of an error

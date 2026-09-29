@@ -1,7 +1,7 @@
 from agent.models import MBPPTaskInput
 import builtins
 
-def run_test(solution: str, task_input: MBPPTaskInput):
+def run_test(solution: str, task_input: MBPPTaskInput) -> dict:
     """ Run the MBPP tests against the solution code.
     Args:
         solution (str): The Python solution code to test.
