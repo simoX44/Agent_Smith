@@ -53,6 +53,10 @@ class BoundedTextCapture(io.TextIOBase):
                 self._file.close()
 
 
+class MCPToolError(RuntimeError):
+    """An MCP tool call failed."""
+
+
 class Sandbox:
     def __init__(
         self,
@@ -94,6 +98,11 @@ class Sandbox:
         try:
             self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
+            for tool in self.tools:
+                if tool["name"] in {"final_answer", "__builtins__"}:
+                    raise ValueError(
+                        f"MCP tool name '{tool['name']}' is reserved by Sandbox."
+                    )
 
         except Exception:
             try:
@@ -255,7 +264,9 @@ class Sandbox:
                             reply = {
                                 "type": "mcp_error",
                                 "error": str(e),
-                            }
+                                "error_type": type(e).__name__,
+                            } 
+
                         else:
                             reply = {
                                 "type": "mcp_response",
@@ -380,7 +391,12 @@ class Sandbox:
                 response = self.connection.recv()
 
                 if response.get("type") == "mcp_error":
-                    raise RuntimeError(response["error"])
+                    error = MCPToolError(response["error"])
+                    error.tool_name = tool_name
+                    error.original_type = response.get(
+                        "error_type", "MCPToolError"
+                    )
+                    raise error 
 
                 if response.get("type") == "mcp_response":
                     return response["result"]
@@ -640,13 +656,15 @@ class Sandbox:
             result.status = "error"
             result.error = SandboxError(
                 kind=(
-                    "syntax" if isinstance(e, SyntaxError)
+                    "mcp" if isinstance(e, MCPToolError)
+                    else "syntax" if isinstance(e, SyntaxError)
                     else "security" if isinstance(e, PermissionError)
                     else "runtime"
                 ),
-                type=type(e).__name__,
+                type=getattr(e, "original_type", type(e).__name__),
                 message=str(e),
-            )
+                tool_name=getattr(e, "tool_name", None),
+            ) 
 
         finally:
             signal.alarm(0)

@@ -1,7 +1,10 @@
 import asyncio
 import shlex
 import threading
-from concurrent.futures import Future
+from concurrent.futures import (
+    Future,
+    TimeoutError as FutureTimeoutError,
+)
 from typing import Any
 
 from fastmcp import Client
@@ -111,7 +114,11 @@ class MCPClient:
             self.loop,
         )
 
-        tools = future.result(timeout=self.timeout)
+        try:
+            tools = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise 
 
         return [
             tool.model_dump()
@@ -135,7 +142,12 @@ class MCPClient:
             self.loop,
         )
 
-        result = future.result(timeout=self.timeout + 1)
+        try:
+            result = future.result(timeout=self.timeout + 1)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+        
 
         # FastMCP gives us the original parsed Python result here.
         if result.data is not None:

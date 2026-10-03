@@ -20,7 +20,10 @@ class MBPPTool:
 def main() -> None:
 
     if len(sys.argv) != 2:
-        print("Usage: python mcp_tools_mbpp.py <input_file>")
+        print(
+            "Usage: python mcp_tools_mbpp.py <input_file>",
+            file=sys.stderr
+        )
         sys.exit(1)
 
     input_file = sys.argv[1]
