@@ -44,8 +44,7 @@ class SolutionOutput(BaseModel):
     total_time_seconds: float
     steps: List["StepMetrics"] = Field(default_factory=list)
     error: Optional[str] = None
-    timestamp: str = Field(default_factory=lambda: datetime.now().
-    isoformat())
+    timestamp: str = Field(default_factory=lambda: datetime.now().isoformat())
 
 
 

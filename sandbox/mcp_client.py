@@ -10,7 +10,18 @@ from fastmcp.client.transports import StdioTransport
 
 class MCPClient:
     def __init__(self, server: str, timeout: float = 30.0, 
-                 init_timeout: float = 10.0) -> None:
+                 init_timeout: float = 10.0,
+                 shutdown_timeout: float = 3.0,
+                 startup_timeout: float = 15.0
+                 ) -> None:
+     
+        if startup_timeout <= 0:
+            raise ValueError("startup_timeout must be Positive. and > 0")
+        self.startup_timeout = startup_timeout
+
+        if shutdown_timeout <= 0:
+            raise ValueError("shutdown_timeout must be Positive and > 0")
+        self.shutdown_timeout = shutdown_timeout  
         
         self.server = server
         self.timeout = timeout
@@ -51,49 +62,45 @@ class MCPClient:
 
     def _run_loop(self) -> None:
         asyncio.set_event_loop(self.loop)
-        self.loop.run_forever()
+
+        try:
+            self.loop.run_forever()
+        finally:
+            pending = asyncio.all_tasks(self.loop)
+
+            for task in pending:
+                task.cancel()
+
+            if pending:
+                done, still_pending = self.loop.run_until_complete(
+                    asyncio.wait(
+                        pending,
+                        timeout=self.shutdown_timeout,
+                    )
+                )
+
+                # Retrieve exceptions from completed cleanup tasks.
+                if done:
+                    self.loop.run_until_complete(
+                        asyncio.gather(*done, return_exceptions=True)
+                    )
+
+            self.loop.close() 
 
     async def _run_client(self) -> None:
         self.stop_event = asyncio.Event()
 
-        async with Client(
-            self.transport,
-            timeout=self.timeout,
-            init_timeout=self.init_timeout,
-        ) as client:
-            self.client = client
-
-            # Tell synchronous start() that MCP is ready.
-            self.start_event.set()
-
-            # Keep Client context alive.
-            await self.stop_event.wait()
-
-        self.client = None
-
-    def start(self) -> None:
-        if self.started:
-            raise RuntimeError("MCP client is already started.")
-
-        self.thread.start()
-
-        self.client_future = asyncio.run_coroutine_threadsafe(
-            self._run_client(),
-            self.loop,
-        )
-
-        # If startup crashes, also wake start().
-        self.client_future.add_done_callback(
-            lambda _: self.start_event.set()
-        )
-
-        self.start_event.wait()
-
-        # If _run_client ended during startup, propagate its error.
-        if self.client_future.done():
-            self.client_future.result()
-
-        self.started = True
+        try:
+            async with Client(
+                self.transport,
+                timeout=self.timeout,
+                init_timeout=self.init_timeout,
+            ) as client:
+                self.client = client
+                self.start_event.set()
+                await self.stop_event.wait()
+        finally:
+            self.client = None
 
     def list_tools(self) -> list[dict[str, Any]]:
         if self.client is None:
@@ -142,24 +149,88 @@ class MCPClient:
             for block in result.content
         ]
 
-    def stop(self) -> None:
-        if not self.started:
-            return
+    def start(self) -> None:
+        if self.started:
+            raise RuntimeError("MCP client is already started.")
 
-        if self.stop_event is not None:
-            self.loop.call_soon_threadsafe(
-                self.stop_event.set
+        # Restart support comes in the next step.
+        if self.thread.ident is not None or self.loop.is_closed():
+            raise RuntimeError(
+                "This MCPClient has already been stopped; create a new instance."
             )
 
-        if self.client_future is not None:
-            self.client_future.result()
+        try:
+            self.thread.start()
 
-        self.loop.call_soon_threadsafe(
-            self.loop.stop
-        )
+            self.client_future = asyncio.run_coroutine_threadsafe(
+                self._run_client(),
+                self.loop,
+            )
 
-        self.thread.join()
-        self.loop.close()
+            # Wake the caller on either successful connection or failure.
+            self.client_future.add_done_callback(
+                lambda _: self.start_event.set()
+            )
 
-        self.started = False
+            if not self.start_event.wait(timeout=self.startup_timeout):
+                raise TimeoutError(
+                    "MCP startup exceeded its deadline."
+                )
+
+            if self.client_future.done():
+                self.client_future.result()
+
+            if self.client is None:
+                raise RuntimeError(
+                    "MCP session ended before startup completed."
+                )
+
+            self.started = True
+
+        except BaseException as startup_error:
+            # Includes interruption during startup. Preserve the original error.
+            try:
+                self.stop()
+            except Exception as cleanup_error:
+                raise startup_error from cleanup_error
+
+            raise 
+
+    def stop(self) -> None:
+        if not self.thread.is_alive():
+            if not self.loop.is_closed():
+                self.loop.close()
+            self.started = False
+            return
+
+        try:
+            if self.stop_event is not None:
+                self.loop.call_soon_threadsafe(self.stop_event.set)
+
+            if self.client_future is not None:
+                try:
+                    self.client_future.result(
+                        timeout=self.shutdown_timeout
+                    )
+                except TimeoutError:
+                    self.client_future.cancel()
+                    raise TimeoutError(
+                        "MCP session shutdown exceeded its deadline."
+                    )
+
+        finally:
+            self.loop.call_soon_threadsafe(self.loop.stop)
+            self.thread.join(
+                timeout=self.shutdown_timeout + 1
+            )
+
+            self.started = False
+
+            if self.thread.is_alive():
+                raise RuntimeError(
+                    "MCP event-loop thread did not stop."
+                )
+
+            self.client = None
+            self.stop_event = None 
 

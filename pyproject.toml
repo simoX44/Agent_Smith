@@ -9,8 +9,8 @@ dependencies = [
     "pydantic>=2.13.5",
 ]
 
-[project.scripts]
-sandbox = "sandbox.__main__:main"
+# [project.scripts]
+# sandbox = "sandbox.__main__"
 
 [tool.uv]
 package = true

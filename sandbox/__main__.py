@@ -4,6 +4,9 @@ from sandbox.sandbox import Sandbox
 import json
 import sys
 from sandbox.mcp_client import MCPClient
+from multiprocessing.connection import Connection
+from multiprocessing import Process, Pipe
+
 
 def read_config(config_file: str) -> SandboxConfig:
     """Read the configuration file and return a SandboxConfig object."""
@@ -18,100 +21,110 @@ def read_config(config_file: str) -> SandboxConfig:
 
 
 
-def run() -> int:
-    parser = argparse.ArgumentParser(description="Sandbox CLI")
+# def run() -> int:
+#     parser = argparse.ArgumentParser(description="Sandbox CLI")
+#
+#     parser.add_argument(
+#         "config_file",
+#         nargs="?",
+#         default=None,
+#         help="Path to the configuration file (default: in config)",
+#     )
+#     parser.add_argument(
+#         "--mcp-stdio",
+#         type=str,
+#         default=None,
+#         help="Path to the MCP stdio file",
+#     )
+#     parser.add_argument(
+#         "--mcp-server",
+#         type=str,
+#         default=None,
+#         help="Path to the MCP server file",
+#     )
+#
+#     args = parser.parse_args()
+#     try:
+#         if args.config_file:
+#             config = read_config(args.config_file)
+#         # Use default configuration if no file is provided
+#         else:
+#             config = SandboxConfig()
+#     except Exception as e:
+#         raise ValueError(f"{e}")
+#
+#     mcp_client = None
+#     if args.mcp_stdio:
+#         mcp_client = MCPClient(args.mcp_stdio)
+#         mcp_client.start()
+#
+#     elif args.mcp_server:
+#         mcp_client = MCPClient(args.mcp_server)
+#         mcp_client.start()
+#
+#     code = sys.stdin.read()
+#     # create a pipe for inter-process communication
+#     parent_conn, child_conn = Pipe()
+#     sandbox = Sandbox(config, mcp_client)
+#     # run the sandbox in a separate process
+#     process = Process(target=run_sandbox, args=(sandbox, code, child_conn))
+#     #print(f"MAIN PID: {os.getpid()}")
+#     process.start()
+#
+#     # wait for the result from the sandbox process
+#
+#     try:
+#         while True:
+#             message = parent_conn.recv()
+#
+#             if message["type"] == "mcp_call":
+#                 if mcp_client is None:
+#                     raise ValueError("MCP client is not initialized.")
+#
+#                 response = mcp_client.call_tool(
+#                     message["tool_name"],
+#                     message["arguments"]
+#                 )
+#
+#                 parent_conn.send(response)
+#
+#             elif message["type"] == "result":
+#                 result = message["result"]
+#                 break
+#
+#         process.join() 
+#         
+#         if result is None:
+#             print(f"No result returned from sandbox execution.")
+#             return 1
+#
+#         print(result)
+#    
+#     finally:
+#         if mcp_client is not None:
+#             mcp_client.stop()
+#
+#     return 0
 
-    parser.add_argument(
-        "config_file",
-        nargs="?",
-        default=None,
-        help="Path to the configuration file (default: in config)",
-    )
-    parser.add_argument(
-        "--mcp-stdio",
-        type=str,
-        default=None,
-        help="Path to the MCP stdio file",
-    )
-    parser.add_argument(
-        "--mcp-server",
-        type=str,
-        default=None,
-        help="Path to the MCP server file",
-    )
 
-    args = parser.parse_args()
-    try:
-        if args.config_file:
-            config = read_config(args.config_file)
-        # Use default configuration if no file is provided
-        else:
-            config = SandboxConfig()
-    except Exception as e:
-        raise ValueError(f"{e}")
-
-    mcp_client = None
-    if args.mcp_stdio:
-        mcp_client = MCPClient(args.mcp_stdio)
-        mcp_client.start()
-
-    elif args.mcp_server:
-        mcp_client = MCPClient(args.mcp_server)
-        mcp_client.start()
-
-    code = sys.stdin.read()
-    # create a pipe for inter-process communication
-    parent_conn, child_conn = Pipe()
-    sandbox = Sandbox(config, mcp_client)
-    # run the sandbox in a separate process
-    process = Process(target=run_sandbox, args=(sandbox, code, child_conn))
-    #print(f"MAIN PID: {os.getpid()}")
-    process.start()
-
-    # wait for the result from the sandbox process
-
-    try:
-        while True:
-            message = parent_conn.recv()
-
-            if message["type"] == "mcp_call":
-                if mcp_client is None:
-                    raise ValueError("MCP client is not initialized.")
-
-                response = mcp_client.call_tool(
-                    message["tool_name"],
-                    message["arguments"]
-                )
-
-                parent_conn.send(response)
-
-            elif message["type"] == "result":
-                result = message["result"]
-                break
-
-        process.join() 
-        
-        if result is None:
-            print(f"No result returned from sandbox execution.")
-            return 1
-
-        print(result)
-   
-    finally:
-        if mcp_client is not None:
-            mcp_client.stop()
-
-    return 0
-
-
-def main() -> int:
-    try:
-        return run()
-    except Exception as e:
-        print(f"{e}", file=sys.stderr)
-        return 1
+# def main() -> int:
+#     try:
+#         return run()
+#     except Exception as e:
+#         print(f"{e}", file=sys.stderr)
+#         return 1
 
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    
+
+    conf = SandboxConfig()
+    sandbox = Sandbox(conf)
+    sandbox.start()
+    code = sys.stdin.read()
+    print(sandbox.run(code))
+    #print(sandbox._get_tools())
+    sandbox.close()
+
+

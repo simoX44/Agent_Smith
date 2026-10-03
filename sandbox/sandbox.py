@@ -1,31 +1,56 @@
 from sandbox.config import SandboxConfig
 from typing import Any, Callable
 import builtins
-import importlib
-import sys
 import io
-
+from types import ModuleType
+import tempfile
+import time
 import resource
 import signal
-
-from multiprocessing.connection import Connection
+from pathlib import Path
+import ast
+import os
+import sys
+from multiprocessing.connection import Connection, wait
 from multiprocessing import Process, Pipe
-
+import json
 from sandbox.mcp_client import MCPClient
 
+from sandbox.config import SandboxConfig, SandboxResult, SandboxError
+from contextlib import redirect_stdout, redirect_stderr
 
-class FinalAnswerException(Exception):
-    """Custom exception to signal that the final answer has been reached.
-    because the exec function does not return a value,
-    we need to raise an exception to signal that the final answer
-    has been reached."""
-    
-    def __init__(self, solution : Any) -> None:
-        self.solution = solution
 
-def final_answer(solution: Any) -> None:
-    """ Function to signal that the final answer has been reached."""
-    raise FinalAnswerException(solution)
+class BoundedTextCapture(io.TextIOBase):
+    def __init__(self, file, limit: int):
+        self._file = file
+        self._capacity = limit + 1
+        self._written = 0
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        remaining = self._capacity - self._written
+
+        if remaining > 0:
+            data = text[:remaining].encode(
+                "utf-8", errors="backslashreplace"
+            )[:remaining]
+
+            written = self._file.write(data)
+            self._written += written
+
+        return len(text)
+
+    def flush(self) -> None:
+        self._file.flush()
+
+    def close(self) -> None:
+        if not self.closed:
+            try:
+                super().close()
+            finally:
+                self._file.close()
 
 
 class Sandbox:
@@ -34,11 +59,16 @@ class Sandbox:
         config: SandboxConfig,
         mcp_stdio: str | None = None,
         mcp_server: str | None = None,
+        max_output_bytes: int = 20000
     ) -> None:
         if mcp_stdio and mcp_server:
             raise ValueError(
                 "Use either mcp_stdio or mcp_server, not both."
             )
+
+        if max_output_bytes <= 0:
+            raise ValueError("max_output_bytes must be Positive. and > 0")
+        self.max_output_bytes = max_output_bytes
 
         self.config = config
         self.mcp_stdio = mcp_stdio
@@ -55,12 +85,25 @@ class Sandbox:
 
         target = self.mcp_stdio or self.mcp_server
 
-        if target is not None:
-            self.mcp_client = MCPClient(target)
-            self.mcp_client.start()
+        if target is None:
+            self.started = True
+            return
 
-            # Discover tools from connected MCP server
+        self.mcp_client = MCPClient(target)
+
+        try:
+            self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
+
+        except Exception:
+            try:
+                self.mcp_client.stop()
+            except Exception:
+                pass
+
+            self.mcp_client = None
+            self.tools = None
+            raise
 
         self.started = True
 
@@ -73,72 +116,251 @@ class Sandbox:
         self.tools = None
         self.started = False
     
-    def _child_entry(self, code: str, connection: Connection) -> None:
+    def _child_entry(
+        self,
+        code: str,
+        connection: Connection,
+        unused_connection: Connection,
+        stdout_file,
+        stderr_file
+    ) -> None:
+        # The child must not retain the parent's endpoint.
+        unused_connection.close()
         
-        #print(f"CHILD PID: {os.getpid()}")
         self.connection = connection
-        result = self._execute(code)
-
-        connection.send(
-            {
-                "type": "result",
-                "result": result
-            }
-        )
-        connection.close() 
-
-    def run(self, code: str) -> str:
         
+        self._stdout_capture = BoundedTextCapture(
+            stdout_file,
+            self.max_output_bytes,
+        )
+        self._stderr_capture = BoundedTextCapture(
+            stderr_file,
+            self.max_output_bytes,
+        )
+
+        try:
+            try:
+                result = self._execute(code)
+
+            except KeyboardInterrupt:
+                connection.send({
+                    "type": "control",
+                    "exception": "KeyboardInterrupt",
+                })
+
+            except SystemExit as e:
+                exit_code = e.code
+
+                # Keep the control message limited to simple values.
+                if exit_code is not None and not isinstance(exit_code, (int, str)):
+                    exit_code = "Sandbox requested exit."
+
+                connection.send({
+                    "type": "control",
+                    "exception": "SystemExit",
+                    "code": exit_code,
+                })
+
+            else:
+                connection.send({
+                    "type": "result",
+                    "result": result,
+                })
+
+        finally:
+            connection.close()
+            self.connection = None
+            self._stdout_capture.close()
+            self._stderr_capture.close()
+
+
+    def run(self, code: str) -> SandboxResult:
         if not self.started:
-            raise RuntimeError("Sandbox is not started.") 
-            
-        # create a pipe for inter-process communication
+            raise RuntimeError("Sandbox is not started.")
+        
+        stdout_file = tempfile.TemporaryFile(mode="w+b", buffering=0)
+        stderr_file = tempfile.TemporaryFile(mode="w+b", buffering=0)
+        result: SandboxResult | None = None
+        
         parent_conn, child_conn = Pipe()
-        # run the sandbox in a separate process
-        process = Process(target=self._child_entry, args=(code, child_conn))
-        #print(f"MAIN PID: {os.getpid()}")
-        process.start()
-        # wait for the result from the sandbox process
+        process = Process(
+            target=self._child_entry,
+            args=(
+                code,
+                child_conn,
+                parent_conn,
+                stdout_file,
+                stderr_file,
+            )
+        )
+        process_started = False
 
-        while True:
-            message = parent_conn.recv()
+        try:
+            process.start()
+            process_started = True
 
-            if message["type"] == "mcp_call":
+            # The parent must not retain the child's endpoint.
+            child_conn.close()
 
-                if self.mcp_client is None:
-                    parent_conn.send({
-                        "type": "mcp_error",
-                        "error": "MCP client is not initialized.",
-                    })
+            deadline = (
+                time.monotonic()
+                + self.config.max_execution_time_seconds
+            )
+
+            while True:
+                remaining = deadline - time.monotonic()
+
+                if remaining <= 0:
+
+                    result = SandboxResult(
+                        status="timeout",
+                        output_partial=True,
+                        error=SandboxError(
+                            kind="runtime",
+                            type="TimeoutError",
+                            message="Execution time exceeded the limit.",
+                        ),
+                    )
+                    return result
+
+                ready = wait(
+                    [parent_conn, process.sentinel],
+                    timeout=remaining,
+                )
+
+                if not ready:
                     continue 
 
-                try:
-                    response = self.mcp_client.call_tool(
-                        message["tool_name"],
-                        message["arguments"]
+                # Read pending messages before handling process exit.
+                if parent_conn in ready:
+                    try:
+                        message = parent_conn.recv()
+                    except EOFError:
+                        break
+
+                    if message["type"] == "mcp_call":
+                        mcp_started = time.monotonic()
+                        
+                        try:
+                            if self.mcp_client is None:
+                                raise RuntimeError(
+                                    "MCP client is not initialized."
+                                )
+
+                            response = self.mcp_client.call_tool(
+                                message["tool_name"],
+                                message["arguments"],
+                            )
+                        except Exception as e:
+                            reply = {
+                                "type": "mcp_error",
+                                "error": str(e),
+                            }
+                        else:
+                            reply = {
+                                "type": "mcp_response",
+                                "result": response,
+                            }
+                        finally:
+                            deadline += time.monotonic() - mcp_started
+                        
+                        try:
+                            parent_conn.send(reply)
+                        except (BrokenPipeError, EOFError, OSError):
+                            break
+
+
+                    elif message["type"] == "control":
+                        if message["exception"] == "KeyboardInterrupt":
+                            raise KeyboardInterrupt
+
+                        if message["exception"] == "SystemExit":
+                            raise SystemExit(message.get("code"))
+
+                        raise RuntimeError("Unknown child control exception.")
+
+
+                    elif message["type"] == "result":
+                        result = message["result"]
+
+                        if not isinstance(result, SandboxResult):
+                            raise RuntimeError(
+                                "Child returned an invalid execution result."
+                            )
+
+                        return result
+
+                    else:
+                        raise RuntimeError(
+                            "Child sent an unknown message type."
+                        )
+
+                elif process.sentinel in ready:
+                    break
+
+            result = SandboxResult(
+                status="child_crash",
+                output_partial=True,
+                error=SandboxError(
+                    kind="infrastructure",
+                    type="ChildProcessError",
+                    message="Child exited without returning a result.",
+                ),
+            )
+            return result
+
+        finally:
+            try:
+                parent_conn.close()
+                child_conn.close()
+
+                if process_started:
+                    process.join(timeout=1)
+
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(timeout=1)
+
+                    if process.is_alive():
+                        process.kill()
+                        process.join(timeout=1)
+
+                    if process.is_alive():
+                        raise RuntimeError(
+                            "Sandbox child could not be stopped."
+                        )
+
+                process.close()
+
+                if result is not None:
+                    limit = self.max_output_bytes
+
+                    stdout_file.seek(0)
+                    stderr_file.seek(0)
+
+                    stdout_data = stdout_file.read(limit + 1)
+                    stderr_data = stderr_file.read(limit + 1)
+
+                    result.truncated_streams = []
+
+                    if len(stdout_data) > limit:
+                        result.truncated_streams.append("stdout")
+
+                    if len(stderr_data) > limit:
+                        result.truncated_streams.append("stderr")
+
+                    result.stdout = stdout_data[:limit].decode(
+                        "utf-8", errors="replace"
                     )
+                    result.stderr = stderr_data[:limit].decode(
+                        "utf-8", errors="replace"
+                    )
+              
 
-                    parent_conn.send({
-                        "type": "mcp_response",
-                        "result": response,
-                    })
-
-                except Exception as e:
-                    parent_conn.send({
-                        "type": "mcp_error",
-                        "error": str(e),
-                    }) 
-
-            elif message["type"] == "result":
-                result = message["result"]
-                break
-
-        process.join() 
+            finally:
+                stdout_file.close()
+                stderr_file.close()
         
-        if result is None:
-            result = f"No result returned from sandbox execution."
-
-        return result
 
     def _make_callable(self, tool_name: str) -> Callable:
         """ Make a callable function for the given
@@ -185,22 +407,121 @@ class Sandbox:
         return tools
 
     def _make_safe_import(self):
-        """ Create a safe import function that only allows imports"""
         allowed_imports = self.config.authorized_imports
 
-        def safe_import(name, *args, **kwargs):
-            if name in allowed_imports or any(
-                name.startswith(prefix[:-2])
-                for prefix in allowed_imports if prefix.endswith(".*")):
+        def is_allowed(name: str) -> bool:
+            return name in allowed_imports or any(
+                name == pattern[:-2]
+                or name.startswith(pattern[:-2] + ".")
+                for pattern in allowed_imports
+                if pattern.endswith(".*")
+            )
 
-                return importlib.import_module(name)
-            else:
+        def safe_import(
+            name,
+            globals=None,
+            locals=None,
+            fromlist=(),
+            level=0,
+        ):
+            if level != 0:
                 raise ImportError(
-                    f"Import of '{name}' is not allowed in the sandbox.")
-        
+                    "Relative imports are not supported in the sandbox."
+                )
+
+            if not is_allowed(name):
+                raise ImportError(
+                    f"Import of '{name}' is not allowed in the sandbox."
+                )
+
+            module = builtins.__import__(
+                name, globals, locals, fromlist, level
+            )
+
+            # Check module objects exposed by a from-import.
+            names = fromlist or ()
+
+            if "*" in names:
+                names = getattr(
+                    module,
+                    "__all__",
+                    [key for key in vars(module) if not key.startswith("_")],
+                )
+
+            for item in names:
+                value = getattr(module, item, None)
+
+                if isinstance(value, ModuleType):
+                    if not is_allowed(value.__name__):
+                        raise ImportError(
+                            f"Import of '{value.__name__}' "
+                            "is not allowed in the sandbox."
+                        )
+
+            return module
+
         return safe_import
 
-    def _execute(self, code: str) -> str:
+
+
+    def _validate_code(self, code: str) -> None:
+        tree = ast.parse(code)
+
+        blocked_attributes = {
+            "gi_frame", "cr_frame", "ag_frame",
+            "f_globals", "f_locals", "f_builtins", "f_back",
+            "tb_frame", "tb_next",
+        }
+
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute):
+                if (
+                    node.attr.startswith("_")
+                    or node.attr in blocked_attributes
+                ):
+                    raise PermissionError(
+                        f"Access to attribute '{node.attr}' is blocked."
+                    )
+
+            if isinstance(node, ast.Name):
+                if node.id.startswith("__"):
+                    raise PermissionError(
+                        f"Access to name '{node.id}' is blocked."
+                    )
+
+    def _install_filesystem_guard(self) -> None:
+        def audit(event, args):
+
+            if event not in {"open", "os.listdir", "os.scandir"}:
+                return
+
+            path = args[0]
+
+            # Listing without a path means the current directory.
+            if path is None:
+                path = os.getcwd()
+
+            if isinstance(path, int):
+                raise PermissionError(
+                    "Opening existing file descriptors is blocked."
+                )
+
+            if not self._is_allowed_path(os.fsdecode(path)):
+                raise PermissionError(
+                    "File access outside allowed_directories is blocked."
+                )
+
+        sys.addaudithook(audit)
+
+    def _is_allowed_path(self, path: str) -> bool:
+        resolved = Path(path).resolve()
+
+        return any(
+            resolved.is_relative_to(Path(directory).resolve())
+            for directory in self.config.allowed_directories
+        )
+
+    def _execute(self, code: str) -> SandboxResult:
         """
         Execute the given code in a sandboxed environment.
         Returns a dictionary with the execution result or error.
@@ -219,9 +540,11 @@ class Sandbox:
         BLOCKED = {
             "open", "exec", "eval", "compile",
             "__import__", "input", "memoryview",
-            "__loader__", "__spec__"
-        }
-       
+            "__loader__", "__spec__",
+            "getattr", "setattr", "delattr",
+            "vars", "globals", "locals", "dir",
+            "help", "breakpoint", "exit", "quit",
+        }       
         # create a safe builtins dictionary by filtering out blocked functions
         safe_builtins = {
             name: func 
@@ -230,15 +553,45 @@ class Sandbox:
         }
         # then add your safe_import back
         safe_builtins["__import__"] = self._make_safe_import()
-        safe_globals: dict[str, Any] = {"__builtins__": safe_builtins}
-        safe_globals["final_answer"] = final_answer # type: ignore
         
+        completion_signal = type(
+            "_FinalAnswerException",
+            (BaseException,),
+            {},
+        )
+
+        safe_globals: dict[str, Any] = {
+            "__builtins__": safe_builtins,
+        }
+
+        answer_state = {
+            "submitted": False,
+            "answer": None,
+        }
+
+        answer_globals = {
+            "__builtins__": safe_builtins,
+            "_FinalAnswerException": completion_signal,
+            "_answer_state": answer_state,
+        }
+
+        exec(
+            "def final_answer(solution):\n"
+            "    if not isinstance(solution, str):\n"
+            "        raise TypeError('final_answer() requires a string.')\n"
+            "    if not _answer_state['submitted']:\n"
+            "        _answer_state['answer'] = solution\n"
+            "        _answer_state['submitted'] = True\n"
+            "    raise _FinalAnswerException(solution)\n",
+            answer_globals,
+        )
+
+        safe_globals["final_answer"] = answer_globals["final_answer"]        
+
         if self.tools is not None:
             safe_globals.update(self._get_tools()) 
         # Convert MB to bytes
         limit = self.config.max_memory_mb * 1024 * 1024
-
-        # set the maximum memory limit for the process 
         #raise a MemoryError if the limit is exceeded
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     
@@ -250,28 +603,119 @@ class Sandbox:
         # set an alarm for the maximum execution time
         signal.alarm(self.config.max_execution_time_seconds)
         
+        stdout_capture = self._stdout_capture
+        stderr_capture = self._stderr_capture
+
+        result = SandboxResult(status="ok")
+
         try:
-            # create a StringIO object to capture stdout
-            stdout_capture = io.StringIO()
+            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
+                self._install_filesystem_guard()
+                self._validate_code(code) 
+                exec(code, safe_globals)
 
-            # redirect stdout to the StringIO object 
-            # (all print statements will go to this object)
-            sys.stdout = stdout_capture
-            
-            # execute the code in the safe environment 
-            exec(code, safe_globals)
-
-            # return the captured output as a string
-            return stdout_capture.getvalue()
-
-        except FinalAnswerException as e:
-            return f"final_answer: {e.solution}"
+        except completion_signal as e:
+            result.status = "final_answer"
+            result.final_answer = e.args[0]
         
+        except TimeoutError as e:
+            result.status = "timeout"
+            result.output_partial = True
+            result.error = SandboxError(
+                kind="runtime",
+                type=type(e).__name__,
+                message=str(e),
+            )
+
+        except MemoryError:
+            result.status = "memory_limit"
+            result.output_partial = True
+            result.error = SandboxError(
+                kind="runtime",
+                type="MemoryError",
+                message="Memory limit exceeded.",
+            )
+
         except Exception as e:
-            return f"error: {type(e).__name__}: {str(e)}"
+            result.status = "error"
+            result.error = SandboxError(
+                kind=(
+                    "syntax" if isinstance(e, SyntaxError)
+                    else "security" if isinstance(e, PermissionError)
+                    else "runtime"
+                ),
+                type=type(e).__name__,
+                message=str(e),
+            )
 
         finally:
-            # reset stdout to its original state in case of an error
-            sys.stdout = sys.__stdout__
-            # disable the alarm if the code finish executing before the timeout
             signal.alarm(0)
+            stdout_capture.flush()
+            stderr_capture.flush()
+
+
+        if (answer_state["submitted"] and
+            result.status not in ("timeout", "memory_limit")):
+
+            result.status = "final_answer"
+            result.final_answer = answer_state["answer"]
+        
+        return result
+        
+
+    def get_manual(self) -> str:
+        if not self.started:
+            raise RuntimeError("Sandbox is not started.")
+
+        sections = [
+            "Sandbox manual",
+            "",
+            "Write Python code to execute in the sandbox.",
+            "Each execution starts with a fresh namespace.",
+            "Variables and functions do not persist between executions.",
+            "Use print() to make returned values visible in observations.",
+            "",
+            f"Allowed imports: {', '.join(self.config.authorized_imports)}",
+            f"Allowed filesystem directories: {self.config.allowed_directories}",
+            "Builtin open() is unavailable. Use MCP tools for task files.",
+            f"Execution time limit: {self.config.max_execution_time_seconds} seconds.",
+            "Time waiting for MCP tools is excluded from that execution limit.",
+            f"Memory limit: {self.config.max_memory_mb} MB.",
+            f"Captured output limit: {self.max_output_bytes} bytes per stream.",
+            "When output is truncated, only its beginning is shown.",
+            "",
+            "Submission:",
+            "Call final_answer(solution_string) to submit your answer.",
+            "For MBPP, submit the solution's Python source code.",
+            "For SWE-bench, submit the git patch.",
+            "final_answer is provided by Sandbox, not by the MCP server.",
+            "",
+            "Available MCP tools:",
+        ]
+
+        if not self.tools:
+            sections.append("No MCP tools are available.")
+
+        for tool in self.tools or []:
+            schema = tool.get(
+                "inputSchema",
+                tool.get("input_schema", {}),
+            )
+
+            sections.extend([
+                "",
+                f"Tool: {tool['name']}",
+                "Call this function using keyword arguments.",
+                f"Description: {tool.get('description') or 'Not provided.'}",
+                "Argument schema:",
+                json.dumps(schema, indent=2, ensure_ascii=False),
+            ])
+
+        return "\n".join(sections) 
+
+
+
+
+
+
+
