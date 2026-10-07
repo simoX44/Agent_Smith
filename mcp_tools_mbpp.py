@@ -50,7 +50,7 @@ def main() -> None:
     def task_resource() -> str:
         """Return the current MBPP task as JSON."""
         return task_input.model_dump_json()
-    
+
     @mcp.prompt()
     def mbpp_guidance(task_description: str) -> str:
         """Provide guidance for solving an MBPP task."""
