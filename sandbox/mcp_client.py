@@ -104,8 +104,8 @@ class MCPClient:
             async with Client(
                 self.transport,
                 timeout=self.timeout,
-                init_timeout=self.init_timeout,
-            ) as client:
+                init_timeout=self.init_timeout) as client:
+
                 self.client = client
                 self.start_event.set()
                 await self.stop_event.wait()
@@ -155,12 +155,18 @@ class MCPClient:
             try:
                 self.stop()
             except Exception as cleanup_error:
-                raise startup_error from cleanup_error
+                startup_error.add_note(
+                    f"Cleanup also failed: {cleanup_error!r}"
+                )
+                raise startup_error
 
             raise 
 
     def stop(self) -> None:
+        
+        # check if the thread is alive before attempting to stop
         if not self.thread.is_alive():
+            # check if the loop is closed before attempting to close it
             if not self.loop.is_closed():
                 self.loop.close()
             self.started = False
