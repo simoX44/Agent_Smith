@@ -1,24 +1,37 @@
-from sandbox.mcp_client import MCPClient
+from fastmcp import Client
+from fastmcp.client.transports import StdioTransport
+import asyncio
+import json
+
+async def main():
+    
+    async with Client(
+        StdioTransport("uv",["run","just_test.py"], keep_alive=False),
+        timeout=30.0,
+    ) as client:
 
 
-client = MCPClient(
-    "uv run mcp_tools_mbpp.py task.json"
-)
+        
 
-try:
-    client.start()
-    print("CONNECTED")
+        future =  asyncio.create_task(client.list_tools())
+        li_res = asyncio.create_task(client.list_resources())
+        result = await future
+        list_res = await li_res
 
-    tools = client.list_tools()
-    print("TOOLS:", tools)
+        # data = [json.dumps(re.model_dump(mode='json'), indent=2) for re in result]
+        # print(data)
+        #
+        # print("__------------------------------__")
+        # print([json.dumps(li.model_dump(), indent=2) for li in list_res])
 
-    result = client.call_tool(
-        "run_tests",
-        {"solution": "pass"},
-    )
-    print("\n------------------------------\n")
-    print("RESULT:", result)
+        print("Tools:", future)
+        print("---------------------------------")
+        print("Resources:", li_res)
 
-finally:
-    client.stop()
-    print("STOPPED")
+
+
+
+if __name__ == "__main__":
+    loop = None
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(main())
