@@ -9,7 +9,7 @@ from typing import Any
 
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
-
+import math
 
 class MCPClient:
     def __init__(self, server: str, timeout: float = 30.0, 
@@ -18,18 +18,22 @@ class MCPClient:
                  startup_timeout: float = 15.0
                  ) -> None:
      
-        if startup_timeout <= 0:
-            raise ValueError("startup_timeout must be Positive. and > 0")
-        self.startup_timeout = startup_timeout
+        for name, value in (
+            ("timeout", timeout),
+            ("init_timeout", init_timeout),
+            ("startup_timeout", startup_timeout),
+            ("shutdown_timeout", shutdown_timeout),):
+            
+            if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{name} must be finite and greater than zero.")
 
-        if shutdown_timeout <= 0:
-            raise ValueError("shutdown_timeout must be Positive and > 0")
-        self.shutdown_timeout = shutdown_timeout  
+        self.startup_timeout = startup_timeout
+        self.shutdown_timeout = shutdown_timeout        
         
-        self.server = server
         self.timeout = timeout
         self.init_timeout = init_timeout
 
+        self.server = server
         self.transport = self._build_transport(server)
 
         self.loop = asyncio.new_event_loop()
@@ -69,26 +73,29 @@ class MCPClient:
         try:
             self.loop.run_forever()
         finally:
-            pending = asyncio.all_tasks(self.loop)
+            try:
+                pending = asyncio.all_tasks(self.loop)
 
-            for task in pending:
-                task.cancel()
+                for task in pending:
+                    task.cancel()
 
-            if pending:
-                done, still_pending = self.loop.run_until_complete(
-                    asyncio.wait(
-                        pending,
-                        timeout=self.shutdown_timeout,
-                    )
-                )
-
-                # Retrieve exceptions from completed cleanup tasks.
-                if done:
-                    self.loop.run_until_complete(
-                        asyncio.gather(*done, return_exceptions=True)
+                if pending:
+                    done, still_pending = self.loop.run_until_complete(
+                        asyncio.wait(
+                            pending,
+                            timeout=self.shutdown_timeout,
+                        )
                     )
 
-            self.loop.close() 
+                    if done:
+                        self.loop.run_until_complete(
+                            asyncio.gather(
+                                *done,
+                                return_exceptions=True,
+                            )
+                        )
+            finally:
+                self.loop.close()
 
     async def _run_client(self) -> None:
         self.stop_event = asyncio.Event()
@@ -97,69 +104,13 @@ class MCPClient:
             async with Client(
                 self.transport,
                 timeout=self.timeout,
-                init_timeout=self.init_timeout,
-            ) as client:
+                init_timeout=self.init_timeout) as client:
+
                 self.client = client
                 self.start_event.set()
                 await self.stop_event.wait()
         finally:
             self.client = None
-
-    def list_tools(self) -> list[dict[str, Any]]:
-        if self.client is None:
-            raise RuntimeError("MCP client is not started.")
-
-        future = asyncio.run_coroutine_threadsafe(
-            self.client.list_tools(),
-            self.loop,
-        )
-
-        try:
-            tools = future.result(timeout=self.timeout)
-        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
-            future.cancel()
-            raise 
-
-        return [
-            tool.model_dump()
-            for tool in tools
-        ]
-
-    def call_tool(
-        self,
-        tool_name: str,
-        arguments: dict[str, Any],
-    ) -> Any:
-        if self.client is None:
-            raise RuntimeError("MCP client is not started.")
-
-        future = asyncio.run_coroutine_threadsafe(
-            self.client.call_tool(
-                tool_name,
-                arguments,
-                timeout=self.timeout,
-            ),
-            self.loop,
-        )
-
-        try:
-            result = future.result(timeout=self.timeout + 1)
-        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
-            future.cancel()
-            raise
-        
-
-        # FastMCP gives us the original parsed Python result here.
-        if result.data is not None:
-            return result.data
-
-        # Generic fallback for MCP servers returning only content blocks.
-        return [
-            block.model_dump()
-            if hasattr(block, "model_dump")
-            else block
-            for block in result.content
-        ]
 
     def start(self) -> None:
         if self.started:
@@ -204,12 +155,18 @@ class MCPClient:
             try:
                 self.stop()
             except Exception as cleanup_error:
-                raise startup_error from cleanup_error
+                startup_error.add_note(
+                    f"Cleanup also failed: {cleanup_error!r}"
+                )
+                raise startup_error
 
             raise 
 
     def stop(self) -> None:
+        
+        # check if the thread is alive before attempting to stop
         if not self.thread.is_alive():
+            # check if the loop is closed before attempting to close it
             if not self.loop.is_closed():
                 self.loop.close()
             self.started = False
@@ -224,7 +181,7 @@ class MCPClient:
                     self.client_future.result(
                         timeout=self.shutdown_timeout
                     )
-                except TimeoutError:
+                except FutureTimeoutError:
                     self.client_future.cancel()
                     raise TimeoutError(
                         "MCP session shutdown exceeded its deadline."
@@ -244,5 +201,141 @@ class MCPClient:
                 )
 
             self.client = None
-            self.stop_event = None 
+            self.stop_event = None
 
+    def list_resources(self) -> list[dict[str, Any]]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.list_resources(),
+            self.loop,
+        )
+
+        try:
+            resources = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+
+        return [
+            resource.model_dump(mode="json")
+            for resource in resources
+        ]
+    
+    def read_resource(self, uri: str) -> list[dict[str, Any]]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.read_resource(uri),
+            self.loop,
+        )
+
+        try:
+            contents = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+
+        return [
+            content.model_dump(mode="json")
+            for content in contents
+        ]
+    
+    def list_tools(self) -> list[dict[str, Any]]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.list_tools(),
+            self.loop,
+        )
+
+        try:
+            tools = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise 
+
+        return [
+            tool.model_dump(mode="json")
+            for tool in tools
+        ]
+
+    def list_prompts(self) -> list[dict[str, Any]]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.list_prompts(),
+            self.loop,
+        )
+
+        try:
+            prompts = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+
+        return [
+            prompt.model_dump(mode="json")
+            for prompt in prompts
+        ]
+    
+    def get_prompt(
+        self,
+        name: str,
+        arguments: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.get_prompt(name, arguments or {}),
+            self.loop,
+        )
+
+        try:
+            result = future.result(timeout=self.timeout)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+
+        return result.model_dump(mode="json")
+    
+    def call_tool(
+        self,
+        tool_name: str,
+        arguments: dict[str, Any],
+    ) -> Any:
+        if self.client is None:
+            raise RuntimeError("MCP client is not started.")
+
+        future = asyncio.run_coroutine_threadsafe(
+            self.client.call_tool(
+                tool_name,
+                arguments,
+                timeout=self.timeout,
+            ),
+            self.loop,
+        )
+
+        try:
+            result = future.result(timeout=self.timeout + 1)
+        except (FutureTimeoutError, KeyboardInterrupt, SystemExit):
+            future.cancel()
+            raise
+        
+
+        # FastMCP gives us the original parsed Python result here.
+        if result.data is not None:
+            return result.data
+
+        # Generic fallback for MCP servers returning only content blocks.
+        return [
+            block.model_dump()
+            if hasattr(block, "model_dump")
+            else block
+            for block in result.content
+        ]
