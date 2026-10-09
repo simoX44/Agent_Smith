@@ -1,10 +1,25 @@
 from openai import OpenAI, BadRequestError
+from enum import Enum, auto
+from dataclasses import dataclass
+from .error import LLMError
 
 
-class LLMError(Exception):
-    """Base class for LLM-related errors."""
-    def __init__(self, message: str):
-        super().__init__(f"LLMError: {message}")
+class LLMResultStatus(Enum):
+    OK = auto()
+    EMPTY_DUE_TO_LENGTH = auto()
+    TRUNCATED_CONTENT = auto()
+    REFUSAL = auto()
+    ERROR = auto()
+
+
+@dataclass
+class LLMResult:
+    status: LLMResultStatus
+    content: str | None
+    input_tokens: int
+    output_tokens: int
+    finish_reason: str | None
+    raw_error: str | None = None
 
 
 class LLM:
@@ -17,18 +32,27 @@ class LLM:
         self.provider_url = provider_url
         self.client = OpenAI(base_url=provider_url,
                              api_key=api_key)
+        self.test()
 
-    def test(self):
+    def test(self) -> None:
         try:
             lst = self.client.models.list()
             if not any(model.id == self.model_name for model in lst.data):
-                raise LLMError(f"Model {self.model_name} not found in provider {self.provider_url}.")
-            response = self.client.chat.completions.create(
+                raise LLMError(f"Model {self.model_name} not found in "
+                               f"provider {self.provider_url}.")
+            completion = self.client.chat.completions.create(
                 model=self.model_name,
-                messages=[{"role": "user", "content": "Hello, world!"}],
-                max_tokens=10
+                messages=[
+                    {"role": "user",
+                     "content": "Hello World!"}
+                    ],
+                max_tokens=200
             )
-            print(f"Response from model {self.model_name}: {response}")
-            return response.choices[0].message.content
+            if completion.choices[0].message.content is None:
+                print(f"Completion for model {self.model_name}: {completion}")
+                raise LLMError("No content returned in the completion response.")
+            msg = completion.choices[0].message.content
+            print(f"The provider, model and apikey are working."
+                  f"\nTest completion: {msg}")
         except BadRequestError as e:
             raise LLMError(f"Error occurred while testing the model: {e}")

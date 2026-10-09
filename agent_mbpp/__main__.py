@@ -10,9 +10,7 @@ def main():
     args: Args = get_args()
     model: LLM = LLM(model_name=args.model_name,
                      provider_url=args.provider_url,
-                     api_key=os.environ.get("OPENROUTER_API_KEY"))
-    response = model.test()
-    print(response)
+                     api_key=os.environ.get("GROK_API_KEY"))
 
 
 if __name__ == "__main__":
@@ -20,5 +18,5 @@ if __name__ == "__main__":
         main()
     except LLMError as e:
         print(e)
-    except Exception as e:
-        print(f"An unexpected error occurred: {e}")
+    # except Exception as e:
+    #     print(f"An unexpected error occurred: {e}")
