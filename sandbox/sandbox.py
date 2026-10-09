@@ -99,7 +99,12 @@ class Sandbox:
             self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
             for tool in self.tools:
-                if tool["name"] in {"final_answer", "__builtins__"}:
+                if tool["name"] in {"final_answer", "__builtins__",
+                    "list_resources",
+                    "read_resource",
+                    "list_prompts",
+                    "get_prompt",
+                }:
                     raise ValueError(
                         f"MCP tool name '{tool['name']}' is reserved by Sandbox."
                     )
@@ -256,10 +261,30 @@ class Sandbox:
                                     "MCP client is not initialized."
                                 )
 
-                            response = self.mcp_client.call_tool(
-                                message["tool_name"],
-                                message["arguments"],
-                            )
+                            operation = message.get("operation", "call_tool")
+                            arguments = message["arguments"]
+
+                            if operation == "call_tool":
+                                response = self.mcp_client.call_tool(
+                                    message["tool_name"],
+                                    arguments,
+                                )
+                            elif operation == "list_resources":
+                                response = self.mcp_client.list_resources()
+                            elif operation == "read_resource":
+                                response = self.mcp_client.read_resource(
+                                    uri=arguments["uri"],
+                                )
+                            elif operation == "list_prompts":
+                                response = self.mcp_client.list_prompts()
+                            elif operation == "get_prompt":
+                                response = self.mcp_client.get_prompt(
+                                    name=arguments["name"],
+                                    arguments=arguments.get("arguments"),
+                                )
+                            else:
+                                raise ValueError(f"Unknown MCP operation: {operation}") 
+
                         except Exception as e:
                             reply = {
                                 "type": "mcp_error",
@@ -373,7 +398,11 @@ class Sandbox:
                 stderr_file.close()
         
 
-    def _make_callable(self, tool_name: str) -> Callable:
+    def _make_callable(
+        self,
+        tool_name: str,
+        operation: str = "call_tool",
+    ) -> Callable:
         """ Make a callable function for the given
             tool name that calls the MCP client."""
         def wrapper(**kwargs: Any):
@@ -384,6 +413,7 @@ class Sandbox:
             try:
                 self.connection.send({
                     "type": "mcp_call",
+                    "operation": operation,
                     "tool_name": tool_name,
                     "arguments": kwargs,
                 })
@@ -419,7 +449,13 @@ class Sandbox:
         tools: dict[str, object] = {}
         for tool in self.tools:
             tools[tool["name"]] = self._make_callable(tool["name"])
+        for operation in ( "list_resources",  "read_resource", "list_prompts",
+                            "get_prompt",):
         
+            tools[operation] = self._make_callable(
+                tool_name=operation,
+                operation=operation,
+            )
         return tools
 
     def _make_safe_import(self):
@@ -727,6 +763,19 @@ class Sandbox:
                 f"Description: {tool.get('description') or 'Not provided.'}",
                 "Argument schema:",
                 json.dumps(schema, indent=2, ensure_ascii=False),
+            ])
+
+        if self.mcp_client is not None:
+            sections.extend([
+                "",
+                "MCP resources and prompts:",
+                "Use these helpers when you need additional data or guidance.",
+                "list_resources(): returns available resource descriptions and URIs.",
+                "read_resource(uri='...'): returns resource content blocks.",
+                "list_prompts(): returns prompt descriptions and argument definitions.",
+                "get_prompt(name='...', arguments={...}): returns rendered prompt messages.",
+                "Call helpers using keyword arguments.",
+                "Use print() to make their results visible in observations.",
             ])
 
         return "\n".join(sections) 

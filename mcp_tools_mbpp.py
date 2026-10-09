@@ -3,7 +3,7 @@ import sys
 from agent.models import MBPPTaskInput
 from tools.run_test import run_test
 from fastmcp import FastMCP
-
+import argparse
 
 
 mcp = FastMCP("Agent-smith")
@@ -19,14 +19,18 @@ class MBPPTool:
 
 def main() -> None:
 
-    if len(sys.argv) != 2:
-        print(
-            "Usage: python mcp_tools_mbpp.py <input_file>",
-            file=sys.stderr
-        )
-        sys.exit(1)
+    parser = argparse.ArgumentParser(description="MBPP MCP server")
+    parser.add_argument("input_file")
+    parser.add_argument(
+        "--transport",
+        choices=("stdio", "http"),
+        default="stdio",
+    )
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
 
-    input_file = sys.argv[1]
+    args = parser.parse_args()
+    input_file = args.input_file 
     
     try:
         with open(input_file, 'r') as f:
@@ -42,8 +46,31 @@ def main() -> None:
 
     mcp.add_tool(tool.run_tests)
     
-    # Run the server to handle requests from the MCP framework
-    mcp.run()
+    @mcp.resource("mbpp://task", mime_type="application/json")
+    def task_resource() -> str:
+        """Return the current MBPP task as JSON."""
+        return task_input.model_dump_json()
+
+    @mcp.prompt()
+    def mbpp_guidance(task_description: str) -> str:
+        """Provide guidance for solving an MBPP task."""
+        return (
+            f"Task: {task_description}\n"
+            "Write a Python solution matching the required function signature.\n"
+            "Call run_tests(solution=your_code) and inspect the result.\n"
+            "Revise the solution when tests fail.\n"
+            "Submit the solution source with final_answer(your_code)."
+        )
+
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        mcp.run(
+            transport="http",
+            host=args.host,
+            port=args.port,
+            path="/mcp",
+        ) 
 
 
 
