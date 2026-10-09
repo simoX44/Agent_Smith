@@ -131,6 +131,8 @@ class MCPClient:
             )
 
             # Wake the caller on either successful connection or failure.
+            # aftter the future is done then this werks because
+            # the callback is called immediately if the future is already done.
             self.client_future.add_done_callback(
                 lambda _: self.start_event.set()
             )
@@ -155,10 +157,7 @@ class MCPClient:
             try:
                 self.stop()
             except Exception as cleanup_error:
-                startup_error.add_note(
-                    f"Cleanup also failed: {cleanup_error!r}"
-                )
-                raise startup_error
+                raise startup_error from cleanup_error 
 
             raise 
 

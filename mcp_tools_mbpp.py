@@ -45,7 +45,7 @@ def main() -> None:
     tool = MBPPTool(task_input) 
 
     mcp.add_tool(tool.run_tests)
-    
+
     @mcp.resource("mbpp://task", mime_type="application/json")
     def task_resource() -> str:
         """Return the current MBPP task as JSON."""
