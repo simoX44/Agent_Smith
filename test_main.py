@@ -1,6 +1,7 @@
+from sys import orig_argv
 from sandbox.config import SandboxConfig
 from sandbox.sandbox import Sandbox
-
+import json
 
 def main() -> None:
 
@@ -8,7 +9,8 @@ def main() -> None:
 
     sandbox = Sandbox(
         SandboxConfig(),
-        mcp_server="http://127.0.0.1:8765/mcp",
+        mcp_server="uv run mcp_tools_mbpp.py task.json"
+        #mcp_server="http://127.0.0.1:8765/mcp",
     )
 
     try:
@@ -21,13 +23,35 @@ def main() -> None:
         code = "src = \"def test_duplicate(arraynums):\\n    return len(set(arraynums)) != len(arraynums)\"\nprint(run_tests(solution=src))"
         
         result = sandbox.run(code)
-        print(result.model_dump_json())
 
-        if result.status == "final_answer":
-            print("Submitted answer:", result.final_answer)
+        # res = sandbox.mcp_client.list_resources()
+        # print("Resources:", res)
+        # uri = res[0]['uri']
+        # task = sandbox.mcp_client.read_resource(uri)
+        # print("Task:", task)
+        #
+        # pro = sandbox.mcp_client.list_prompts()
+        # print("Prompts:", pro)
+        
+        # name = pro[0]['name']
+        # arg = json.loads(task[0]['text'])
+        # arg = {'task_description': arg['task_definition']}
+        # print(arg)
+        # print(f"get Prompt: {sandbox.mcp_client.get_prompt(name, arg)}")
+
+        # if result.status == "final_answer":
+        #     print("Submitted answer:", result.final_answer)
+        #
+        # else:
+        #     print("Result:", result.model_dump_json())
+
     finally:
         sandbox.close()
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+
+    except Exception as e:
+        print(f"Error: {e}")
