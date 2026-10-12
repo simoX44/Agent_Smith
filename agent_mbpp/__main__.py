@@ -1,7 +1,6 @@
 from dotenv import load_dotenv
-from .parser import Args, get_args
+from .parsing import Args, get_args
 from .llm import LLM, LLMError
-import os
 
 
 def main():
@@ -9,8 +8,7 @@ def main():
         raise RuntimeError("Could not load .env file.")
     args: Args = get_args()
     model: LLM = LLM(model_name=args.model_name,
-                     provider_url=args.provider_url,
-                     api_key=os.environ.get("GROK_API_KEY"))
+                     provider_url=args.provider_url)
 
 
 if __name__ == "__main__":
