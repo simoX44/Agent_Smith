@@ -1,18 +1,24 @@
-from .provider import Provider
-from parsing import get_api_key
+from .provider import get_provider
+from .parsing import get_api_key
+from .task_input import SWEBenchTaskInput
 
+def main_loop(args, task_file: SWEBenchTaskInput):
 
-def main_loop(provider: Provider):
-	pass
+	api_keys = get_api_key(args.provider_url)
+	provider = get_provider(args.model_name, args.provider_url, api_keys)
+
 	#sandbox = Sandbox(stdio=f"python swe_bench_server.py --transport stdio --task-file {args.task_file}")
 
 
-	# max_iterations = 10
+	max_iterations = 30
+	timeout = 900
+	max_input_tokens = 300000
+	max_output_tokens = 10000
 
-	# for i in range(max_iterations):
-	# 	# choose a model
-	# 	# run the model   <-- handle crash retry or change the tokens
-	# 	# return the prompt
+	prompt = "Write a python code that print hello world into the terminal."
+
+	answer = provider.answer(prompt)
+	print(answer)
 
 	# 	code = extract_code(prompt)
 

@@ -48,8 +48,8 @@ def parse_server_args(program: str) -> argparse.Namespace:
 
 
 def get_provider_name(url: str) -> str:
-	if not url.startswith("https//:"):
-		raise ParsingError("Invalid provider url")
+	if not url.startswith("https://"):
+		raise ParsingError(f"Invalid provider url: {url}")
 
 	available_providers = [
 		"openrouter",
@@ -69,10 +69,11 @@ def get_provider_name(url: str) -> str:
 def get_api_key(url: str) -> list[str]:
 	provider_name = get_provider_name(url)
 	api_keys = []
-	index = 0
+	index = 1
 
 	while True:
 		key = os.getenv(f"{provider_name.upper()}_API_KEY_{index}")
+		print("importing", key)
 		if key is not None:
 			api_keys.append(key)
 			index += 1
@@ -80,7 +81,7 @@ def get_api_key(url: str) -> list[str]:
 			break
 
 	if not api_keys:
-		raise ParsingError("No API keys found for this provider:"
+		raise ParsingError("No API keys found for this provider: "
 		                   f"{provider_name}")
 
 	return api_keys
