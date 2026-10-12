@@ -1,0 +1,8 @@
+{
+	"instance_id": "1",
+	"problem_statement": "Give me a program that write hello world in the terminal.",
+	"docker_image": "debian:bookworm",
+	"eval_script": "Bash script to run inside the container to evaluate the patch",
+	"hints_text": "",
+	"repo": "sympy/sympy"
+}
