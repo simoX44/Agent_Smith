@@ -63,7 +63,7 @@ class Sandbox:
         config: SandboxConfig,
         mcp_stdio: str | None = None,
         mcp_server: str | None = None,
-        max_output_bytes: int = 20000
+        max_output_bytes: int = 2000
     ) -> None:
         if mcp_stdio and mcp_server:
             raise ValueError(
