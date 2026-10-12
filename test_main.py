@@ -9,8 +9,8 @@ def main() -> None:
 
     sandbox = Sandbox(
         SandboxConfig(),
-        mcp_server="uv run mcp_tools_mbpp.py task.json"
-        #mcp_server="http://127.0.0.1:8765/mcp",
+        #mcp_server="uv run mcp_tools_mbpp.py task.json"
+        mcp_server="http://10.13.3.5:8765/mcp",
     )
 
     try:
@@ -39,11 +39,11 @@ def main() -> None:
         # print(arg)
         # print(f"get Prompt: {sandbox.mcp_client.get_prompt(name, arg)}")
 
-        # if result.status == "final_answer":
-        #     print("Submitted answer:", result.final_answer)
-        #
-        # else:
-        #     print("Result:", result.model_dump_json())
+        if result.status == "final_answer":
+            print("Submitted answer:", result.final_answer)
+
+        else:
+            print("Result:", result.model_dump_json())
 
     finally:
         sandbox.close()
