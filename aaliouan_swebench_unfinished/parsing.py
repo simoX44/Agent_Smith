@@ -1,4 +1,4 @@
-from .task_input import SWEBenchTaskInput
+from .swebench_input import SWEBenchTaskInput, Args
 from pathlib import Path
 import argparse
 import json
@@ -85,3 +85,10 @@ def get_api_key(url: str) -> list[str]:
 		                   f"{provider_name}")
 
 	return api_keys
+
+
+def get_args(program_name: str) -> tuple[SWEBenchTaskInput, Args]:
+	args = parse_agent_args(program_name)
+	task_input = parse_task_file(args.task_file)
+
+	return (task_input, Args(**vars(args)))
