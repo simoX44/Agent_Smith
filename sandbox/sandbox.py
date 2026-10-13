@@ -429,7 +429,14 @@ class Sandbox:
                     raise error 
 
                 if response.get("type") == "mcp_response":
-                    return response["result"]
+                    # print the output of the tool calls.
+                    # If we don't the the model won't see any output
+                    print(response["result"]["output"])
+                    print(response["result"]["exit_code"])
+
+                    # if the model want the tool call
+                    # output to be given to another function
+                    return response["result"]["output"]
 
                 raise RuntimeError("Invalid response from sandbox parent.") 
 

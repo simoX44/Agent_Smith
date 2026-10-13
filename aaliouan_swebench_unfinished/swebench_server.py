@@ -17,9 +17,9 @@ class SWEBenchServer:
 		"""
 		try:
 			if self.transport == "http":
-				self.server.run(transport="http", host="127.0.0.1", port=8000)
+				self.server.run(transport="http", host="127.0.0.1", port=8000, show_banner=False)
 			elif self.transport == "stdio":
-				self.server.run()
+				self.server.run(show_banner=False)
 		finally:
 			self.shutdown_server()
 
@@ -34,9 +34,8 @@ class SWEBenchServer:
 	def shutdown_server(self):
 		"""Shutdown and remove the container"""
 		self.docker_manager.shutdown_container()
-		print("stopped the server")
 
-# implement a cleaner server shutdown
+
 if __name__ == "__main__":
 	args = parse_server_args("swebench_server")
 
