@@ -1,6 +1,6 @@
-from google import genai
-from google.genai.errors import APIError
-from openai import OpenAI, RateLimitError
+# from google import genai
+# from google.genai.errors import APIError
+from openai import OpenAI, RateLimitError, APIStatusError
 from .parsing import get_provider_name
 
 
@@ -46,6 +46,12 @@ class OpenAiCompatibleProvider(Provider):
 				)
 				return response.choices[0].message.content
 			except RateLimitError:
+				print(f"Reached API key limit, switching to next "
+		              "available key")
+				self.update_client()
+			except APIStatusError:
+				print(f"API key problem error, switching to next "
+		              "available key")
 				self.update_client()
 
 	def update_client(self) -> None:
