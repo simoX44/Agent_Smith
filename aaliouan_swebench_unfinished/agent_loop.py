@@ -1,6 +1,8 @@
 from .provider import get_provider
 from .parsing import get_api_key
 from .task_input import SWEBenchTaskInput
+from .extractor import extract_code
+
 
 def main_loop(args, task_file: SWEBenchTaskInput):
 
@@ -17,10 +19,13 @@ def main_loop(args, task_file: SWEBenchTaskInput):
 
 	prompt = "Write a python code that print hello world into the terminal."
 
+    # model answer
 	answer = provider.answer(prompt)
 	print(answer)
 
-	# 	code = extract_code(prompt)
+    # code and/or tool calls extraction
+	code = extract_code(answer)
+	print(code)
 
 	# 	observation = sandbox.run_code(code)
 	# 	if observation["end"] == True:
