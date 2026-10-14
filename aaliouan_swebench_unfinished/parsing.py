@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import json
 import os
+import re
 
 
 class ParsingError(Exception):
@@ -36,13 +37,19 @@ def parse_server_args(program: str) -> argparse.Namespace:
 
 	parser.add_argument("--task-file", required=True, type=Path)
 	parser.add_argument("--transport", default="stdio", type=str)
+	parser.add_argument("--host", default="127.0.0.1", type=str)
+	parser.add_argument("--port", default="8000", type=int)
 
 	args = parser.parse_args()
 
 	if not args.task_file.is_file():
 		parser.error(f"{args.task_file}: file not found!")
+
 	if args.transport not in {"stdio", "http"}:
 		parser.error(f"transport need to be 'http' of 'stdio'! received {args.transport}")
+
+	if not re.findall( r"([\d]+\.[\d]+\.[\d]+\.[\d]+)", args.host):
+		parser.error(f"host should be a valid ip. Received: {args.host}")
 
 	return args
 
