@@ -1,7 +1,7 @@
 # from google import genai
 # from google.genai.errors import APIError
 from openai import OpenAI, RateLimitError, APIStatusError
-from .parsing import get_provider_name
+from .parsing import get_api_key
 
 
 class ProviderException(Exception):
@@ -98,9 +98,10 @@ class OpenAiCompatibleProvider(Provider):
 # 			self.api_keys.pop()
 
 
-def get_provider(model_name: str, url: str, api_keys: list[str]) -> Provider:
+def get_provider(model_name: str, url: str) -> Provider:
 	"""Return the right provider based on the name found in the url"""
-	name = get_provider_name(url)
+	# name = get_provider_name(url)
+	api_keys = get_api_key(url)
 
 	# google provider is handled btw
 	# if name == "google":

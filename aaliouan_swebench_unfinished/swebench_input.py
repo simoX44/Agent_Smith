@@ -1,5 +1,6 @@
-from pydantic import Field, BaseModel
+from pydantic import Field, BaseModel, model_validator
 from pathlib import Path
+import os
 
 
 class SWEBenchTaskInput(BaseModel):
@@ -20,6 +21,14 @@ class SWEBenchTaskInput(BaseModel):
 	                        about the issue (may be empty)")
 	repo: str = Field(default="", description="Repository name\
 	                  (e.g., 'sympy/sympy')")
+
+	# commented for now bcs I don't use the directory yet
+
+	# @model_validator(mode="after")
+	# def validate_input(self) -> 'SWEBenchTaskInput':
+	# 	if not os.path.isdir(self.repo):
+	# 		raise NotADirectoryError(f"Error: directory {self.repo} not found")
+	# 	return self
 
 
 # Inspired by oel--mou ('v' )
