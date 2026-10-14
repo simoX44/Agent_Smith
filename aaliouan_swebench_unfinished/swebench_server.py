@@ -4,11 +4,16 @@ from fastmcp import FastMCP
 
 
 class SWEBenchServer:
-	def __init__(self, docker_image: str, transport: str) -> None:
+	def __init__(self, docker_image: str, transport: str, host: str, port: int) -> None:
 		self.docker_manager = DockerManager(docker_image)
-		self.transport = transport
+
+        # initialise the server
 		self.server = FastMCP("SWE_bench server")
 		self._build_tools()
+
+		self.transport = transport
+		self.host = host
+		self.port = port
 
 	def start_server(self) -> None:
 		"""
@@ -17,7 +22,13 @@ class SWEBenchServer:
 		"""
 		try:
 			if self.transport == "http":
-				self.server.run(transport="http", host="127.0.0.1", port=8000, show_banner=False)
+				self.server.run(
+					transport="http",
+					host=self.host,
+					port=self.port,
+					show_banner=False
+				)
+
 			elif self.transport == "stdio":
 				self.server.run(show_banner=False)
 		finally:
@@ -39,7 +50,13 @@ class SWEBenchServer:
 if __name__ == "__main__":
 	args = parse_server_args("swebench_server")
 
-	task_file = parse_task_file(args.task_file)
+	task_input = parse_task_file(args.task_file)
 
-	serv = SWEBenchServer(task_file.docker_image, args.transport)
+	serv = SWEBenchServer(
+		task_input.docker_image,
+		args.transport,
+		args.host,
+		args.port
+	)
+
 	serv.start_server()
