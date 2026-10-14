@@ -1,5 +1,4 @@
 from .provider import get_provider
-from .parsing import get_api_key
 from .swebench_input import SWEBenchTaskInput, Args
 from .extractor import extract_code
 from sandbox.sandbox import Sandbox
@@ -8,8 +7,7 @@ from sandbox.config import SandboxConfig
 
 def main_loop(args: Args, task_input: SWEBenchTaskInput):
 
-	# api_keys = get_api_key(args.provider_url)
-	# provider = get_provider(args.model_name, args.provider_url, api_keys)
+	provider = get_provider(args.model_name, args.provider_url)
 
 	sandbox = Sandbox(config=SandboxConfig(),
 				   mcp_stdio="uv run python -m aaliouan_swebench_unfinished.swebench_server "

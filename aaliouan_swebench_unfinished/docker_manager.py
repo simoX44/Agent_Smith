@@ -1,5 +1,4 @@
 import docker
-import sys
 
 
 class DockerManager:
@@ -16,9 +15,16 @@ class DockerManager:
 
 		try:
 			cls.client.images.get(docker_image)
-		except Exception:
+		except docker.errors.NotFound:
 			print(f"image not found localy, pulling {docker_image} from dockerhub.")
-			cls.client.images.pull(docker_image)
+
+			try:
+				cls.client.images.pull(docker_image)
+			except docker.errors.NotFound:
+				raise ValueError(f"Error: Image [{docker_image}] not found on dockerhub.\n"
+		  			  			 "Please retry with a valid image.")
+		except Exception as e:
+			raise ValueError(f"An error occured while pulling the image:\n{e}")
 
 	@classmethod
 	def run_container(cls, docker_image) -> docker.models.containers.Container:

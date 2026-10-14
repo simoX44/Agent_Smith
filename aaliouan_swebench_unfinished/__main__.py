@@ -9,7 +9,10 @@ def start():
 
 	# pull the image now, so it won't take long to run the container later
 	DockerManager.pull_image(task.docker_image)
-	dotenv.load_dotenv("aaliouan_swebench_unfinished/.env")
+	
+	env_loaded = dotenv.load_dotenv("aaliouan_swebench_unfinished/.env")
+	if not env_loaded:
+		raise FileNotFoundError("Error: No .env file found")
 
 	main_loop(args, task)
 
@@ -20,5 +23,5 @@ if __name__ == "__main__":
 	# try:
 	# 	start()
 	# except Exception as e:
-	# 	print(e)
+	# 	print(f"\n{e}")
 	start()
