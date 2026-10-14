@@ -1,4 +1,6 @@
 import docker
+import sys
+
 
 class DockerManager:
 	client = docker.from_env()
@@ -29,12 +31,42 @@ class DockerManager:
 
 		return container
 
-	def exec_command(self, command: str) -> dict[str, str | int]:
-		"""Execute the given command inside the container object"""
-		exit_code, output = self.container.exec_run(["/bin/bash", "-c", command])
+	def exec_command(self, command: str, timeout: int=1,
+				  max_bytes: int=10_000) -> dict[str, str | int]:
+		"""
+		Execute the given command inside the container object,
+		with a timeout, and a maximum byte to output.
+		"""
 
-		# decode('utf-8') is used to erase the /n and " present in the output
-		return {"output": output.decode('utf-8'),
+		api = self.client.api
+		exec_id = api.exec_create(
+			self.container.id,
+			cmd=[
+				"timeout", "--kill-after=5", str(timeout),
+				"/bin/bash", "-c", command
+			]
+		)
+
+		output, truncated = b"", False
+
+		for chunk in api.exec_start(exec_id, stream=True):
+			output += chunk
+			if len(output) > max_bytes:
+				output = output[:max_bytes]
+				truncated = True
+				break
+
+		text = output.decode("utf-8", errors="replace")
+
+		if truncated:
+			text += f"\n[Output was truncated to {max_bytes} bytes]"
+
+		exit_code = api.exec_inspect(exec_id)["ExitCode"]
+		if exit_code == 124:
+			text += f"\n[Command timed out after {timeout}s]"
+
+		# decode('utf-8') is used to pass from bytes to string values
+		return {"output": text,
 		        "exit_code": exit_code}
 
 	def shutdown_container(self):
