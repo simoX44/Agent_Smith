@@ -37,7 +37,7 @@ class DockerManager:
 
 		return container
 
-	def exec_command(self, command: str, timeout: int=1,
+	def exec_command(self, command: str, timeout: int=5,
 				  max_bytes: int=10_000) -> dict[str, str | int]:
 		"""
 		Execute the given command inside the container object,
@@ -53,26 +53,40 @@ class DockerManager:
 			]
 		)
 
-		output, truncated = b"", False
+		b_output, b_error, truncated = b"", b"", False
 
-		for chunk in api.exec_start(exec_id, stream=True):
-			output += chunk
-			if len(output) > max_bytes:
-				output = output[:max_bytes]
+		for out, err in api.exec_start(exec_id, stream=True, demux=True):
+			if truncated:
+				continue
+
+			if out:
+				b_output += out
+			if err:
+				b_error += err
+
+			if len(b_output) > max_bytes:
+				b_output = b_output[:max_bytes]
 				truncated = True
-				break
+			if len(b_error) > max_bytes:
+				b_error = b_error[:max_bytes]
+				truncated = True
 
-		text = output.decode("utf-8", errors="replace")
+		stdout = b_output.decode("utf-8", errors="replace")
+		stderr = b_error.decode("utf-8", errors="replace")
 
 		if truncated:
-			text += f"\n[Output was truncated to {max_bytes} bytes]"
+			stdout += f"\n[Output was truncated to {max_bytes} bytes]"
 
 		exit_code = api.exec_inspect(exec_id)["ExitCode"]
 		if exit_code == 124:
-			text += f"\n[Command timed out after {timeout}s]"
+			stdout += f"\n[Command timed out after {timeout}s]"
 
-		# decode('utf-8') is used to pass from bytes to string values
-		return {"output": text,
+		# in case process did not respond to timeout
+		elif exit_code == 137:
+			stdout += f"\n[process was killed after {timeout + 5}s]"
+
+		return {"output": stdout,
+				"errors": stderr,
 		        "exit_code": exit_code}
 
 	def shutdown_container(self):
@@ -80,10 +94,10 @@ class DockerManager:
 		self.container.remove(force=True)
 
 
-# # test
-# if __name__ == "__main__":
-# 	try:
-# 		manager = DockerManager('debian:bookworm')
-# 		print(manager.exec_command("echo 'hello from inside' | wc -l"))
-# 	finally:
-# 		manager.shutdown_container()
+# test
+if __name__ == "__main__":
+	try:
+		manager = DockerManager('debian:bookworm')
+		print(manager.exec_command("yes"))
+	finally:
+		manager.shutdown_container()
