@@ -37,7 +37,7 @@ class DockerManager:
 
 		return container
 
-	def exec_command(self, command: str, timeout: int=5,
+	def exec_command(self, command: str, workdir=None, timeout: int=5,
 				  max_bytes: int=10_000) -> dict[str, str | int]:
 		"""
 		Execute the given command inside the container object,
