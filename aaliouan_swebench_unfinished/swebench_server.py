@@ -2,6 +2,7 @@ from .docker_manager import DockerManager
 from .parsing import parse_task_file, parse_server_args
 from fastmcp import FastMCP
 import os
+import sys
 
 
 class SWEBenchServer:
@@ -40,19 +41,32 @@ class SWEBenchServer:
 	def _build_tools(self):
 		"""Build the tools that the server will procure to clients"""
 
-		def format_code_tools_output(output: str):
+		def format_code_tools_output(output: str) -> str:
 			"""
 			format the code output:
 				file:line:content ---> absolute/path/to/file:line content
 			"""
-			blocks = output.split(":")
+			blocks = output.split(":", 2)
 
-			absolute_path = os.path.abspath(blocks[0])
-			return (f"{absolute_path}:{blocks[1]} {blocks[2]}")
+			# Just in case of buggy output
+			if len(blocks) != 3:
+				return output
 
-		# File system tools
+			blocks[0] = "/testbed" + blocks[0]
+			return (f"{blocks[0]}:{blocks[1]} {blocks[2]}")
+
+		############# verifying Kane ################
 		@self.server.tool
-		def read_file(filepath, start_line, end_line):
+		def how_is_kane_doing() -> dict[str, str | int]:
+			"""Asking some news about KAne"""
+
+			return self.docker_manager.exec_command(
+				"echo 'Kane is doing great today!'"
+				)
+
+		############# File system tools #############
+		@self.server.tool
+		def read_file(filepath, start_line, end_line) -> dict[str, str | int]:
 			"""Read the content of a file with line numbers."""
 
 			return self.docker_manager.exec_command(
@@ -60,7 +74,7 @@ class SWEBenchServer:
 				)
 
 		@self.server.tool
-		def edit_file(filepath, old_str, new_str):
+		def edit_file(filepath, old_str, new_str) -> dict[str, str | int]:
 			"""Replace an exact string in a file with a new string."""
 
 			return self.docker_manager.exec_command(
@@ -68,58 +82,64 @@ class SWEBenchServer:
 				)
 
 		@self.server.tool
-		def list_files(directory, pattern):
+		def list_files(directory, pattern) -> dict[str, str | int]:
 			"""List files in a directory matching a given pattern."""
 
 			return self.docker_manager.exec_command(
 				f"ls -la {pattern} {directory}"
 			)
 
-		# Code search tools
+		############# Code search tools #############
 		@self.server.tool
-		def search_code(pattern, file_pattern):
+		def search_code(pattern, file_pattern) -> dict[str, str | int]:
 			"""Perform a grep-like search in the codebase."""
-			# not formated, actual format: file:line:content
 
-			return self.docker_manager.exec_command(
-				f'grep -rn --include="{pattern}" {file_pattern}'
+			output = self.docker_manager.exec_command(
+				f'grep -rn --include="{file_pattern}" {pattern} .'
 			)
+			output["output"] = format_code_tools_output(output["output"])
+			return output
 
 		@self.server.tool
-		def search_function_or_class_definition_in_code(name):
+		def search_function_or_class_definition_in_code(name) -> dict[str, str | int]:
 			"""Find the definition of a function or a class."""
 
-			# not formated, actual format: file:line:content
-			return self.docker_manager.exec_command(
-				f'grep -rn {name}'
+			output = self.docker_manager.exec_command(
+				f'grep -rn "(def|class)\s+{name}" .'
 			)
+			output["output"] = format_code_tools_output(output["output"])
+			return output
 
 		@self.server.tool
-		def find_references(name, filepath, line):
+		def find_references(name, filepath, line) -> dict[str, str | int]:
 			"""Find all usages of a symbol (function or class)."""
 
-			# not formated, actual format: line:content
-			return self.docker_manager.exec_command(
+			output = self.docker_manager.exec_command(
 				f"sed -n '{line + 1};{line},{line}p' {filepath} | grep -n {name}"
 			)
+			output = format_code_tools_output(f"{filepath}:{output['output']}")
+			return output
 
-		# Execution tools
+		############# Execution tools #############
 		@self.server.tool
-		def run_tests():
+		def run_tests() -> dict[str, str | int]:
 			"""Execute the evaluation script."""
 			return self.docker_manager.exec_command(self.eval_script)
 
-		def get_patch():
+		@self.server.tool
+		def get_patch() -> dict[str, str | int]:
 			"""Retrieve the unified git diff of all changes made to the repository, depending on
 			the implementation."""
+			# no pager is to avoid scrolling and returning the whole text imediately
 			return self.docker_manager.exec_command("git --no-pager diff")
 
-		def run_command(command, workdir):
+		@self.server.tool
+		def run_command(command, workdir) -> dict[str, str | int]:
 			"""Execute a shell command in the specified working directory.
 			Returns the command’s stdout, stderr, and exit code."""
-			return self.docker_manager.exec_command(command, workdir)
+			return self.docker_manager.exec_command(command, workdir=workdir)
 
-	def shutdown_server(self):
+	def shutdown_server(self) -> None:
 		"""Shutdown and remove the container"""
 		self.docker_manager.shutdown_container()
 
@@ -130,11 +150,11 @@ if __name__ == "__main__":
 	task_input = parse_task_file(args.task_file)
 
 	serv = SWEBenchServer(
-		task_input.docker_image,
-		task_input.eval_script,
-		args.transport,
-		args.host,
-		args.port
+		docker_image=task_input.docker_image,
+		transport=args.transport,
+		eval_script=task_input.eval_script,
+		host=args.host,
+		port=args.port
 	)
 
 	serv.start_server()

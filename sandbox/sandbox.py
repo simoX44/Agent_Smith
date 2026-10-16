@@ -431,8 +431,10 @@ class Sandbox:
                 if response.get("type") == "mcp_response":
                     # print the output of the tool calls.
                     # If we don't the the model won't see any output
-                    print(response["result"]["output"])
-                    print(response["result"]["exit_code"])
+                    print(f'tool_name: {tool_name}')
+                    print(f'output: "{response["result"]["output"]}"')
+                    print(f'errors: "{response["result"]["errors"]}"')
+                    print(f'exit_code: {response["result"]["exit_code"]}')
 
                     # if the model want the tool call
                     # output to be given to another function
