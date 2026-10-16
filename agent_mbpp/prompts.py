@@ -35,6 +35,7 @@ Observation: {"success": true, "output": "Test 2/2 passed!"}
 Thought: The tests pass, so I return the source I just tested.
 Code:
 ```py
+src = "def add(a, b):\\n    return a + b"
 final_answer(src)
 ```<end_code>
 """
