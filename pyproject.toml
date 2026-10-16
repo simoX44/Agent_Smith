@@ -15,5 +15,8 @@ dependencies = [
 [tool.uv]
 package = true
 
+[project.scripts]
+sandbox = "sandbox.__main__:main"
+
 [tool.setuptools.packages.find]
-include = ["sandbox*", "agent*"]
+include = ["sandbox*", "agent*", "tools*"]
