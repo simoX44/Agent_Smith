@@ -123,13 +123,16 @@ class Sandbox:
 
     def close(self) -> None:
 
-        if self.mcp_client is not None:
-            self.mcp_client.stop()
-            self.mcp_client = None
+        try:
+            if self.mcp_client is not None:
+                self.mcp_client.stop()
 
-        self.tools = None
-        self.started = False
-    
+        finally:
+            self.mcp_client = None
+            self.tools = None
+            self.started = False
+   
+
     def _child_entry(
         self,
         code: str,
@@ -544,8 +547,20 @@ class Sandbox:
     def _install_filesystem_guard(self) -> None:
         def audit(event, args):
 
-            if event not in {"open", "os.listdir", "os.scandir"}:
+            if event not in {
+                "open",
+                "os.listdir",
+                "os.scandir",
+                "os.remove",
+                "os.rmdir",
+            }:
                 return
+
+            if event in {"os.remove", "os.rmdir"}:
+                if args[1] not in (None, -1):
+                    raise PermissionError(
+                        "Deletion using a directory descriptor is blocked."
+                    ) 
 
             path = args[0]
 
@@ -564,6 +579,14 @@ class Sandbox:
                 )
 
         sys.addaudithook(audit)
+
+    def _install_network_guard(self):
+        def audit(event, args):
+            if event.startswith("socket."):
+                raise PermissionError(
+                    "Network access is blocked in the sandbox."
+                )
+        return sys.addaudithook(audit)
 
     def _is_allowed_path(self, path: str) -> bool:
         resolved = Path(path).resolve()
@@ -663,6 +686,7 @@ class Sandbox:
         try:
             with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
                 self._install_filesystem_guard()
+                self._install_network_guard()
                 self._validate_code(code) 
                 exec(code, safe_globals)
 
