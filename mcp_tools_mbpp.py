@@ -63,14 +63,16 @@ def main() -> None:
         )
 
     if args.transport == "stdio":
-        mcp.run(transport="stdio")
+        mcp.run(transport="stdio",
+                show_banner=False)
     else:
         mcp.run(
             transport="http",
             host=args.host,
             port=args.port,
             path="/mcp",
-        ) 
+            show_banner=False
+        )
 
 
 

@@ -1,5 +1,6 @@
 from typing import Callable
 from openai import OpenAIError, RateLimitError, AuthenticationError, APIConnectionError
+from functools import wraps
 
 
 class AgentError(Exception):
@@ -25,6 +26,7 @@ class ParsingError(AgentError):
 def handle_openai_errors(func: Callable) -> Callable:
     """Decorator to handle OpenAI errors and raise LLMError."""
 
+    @wraps(func)
     def wrapper(*args, **kwargs):
         try:
             return func(*args, **kwargs)
