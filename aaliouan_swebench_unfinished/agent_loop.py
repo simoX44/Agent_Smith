@@ -30,7 +30,7 @@ def main_loop(args: Args, task_input: SWEBenchTaskInput):
 	# print(code)
 
     # sandbox execution and output
-	out = sandbox.run('talk(name="kane")')
+	out = sandbox.run('read_file(filepath="PULL_REQUEST_TEMPLATE.md", start_line=1, end_line=20)')
 	sandbox.close()
-
-	print(out)
+# list_files(directory="/testbed", pattern="*.py")
+	print(out.stdout)

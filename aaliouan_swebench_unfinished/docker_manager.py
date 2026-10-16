@@ -1,5 +1,6 @@
 import docker
 import os
+import sys
 
 
 class DockerManager:
@@ -10,7 +11,7 @@ class DockerManager:
 			self.workdir = os.environ["TESTBED_PATH"]
 		except KeyError:
 			print("TESTBED_PATH not defined in .env\n"
-		 		  "Using default value '/testbed'")
+		 		  "Using default value '/testbed'", file=sys.stderr)
 			self.workdir = "/testbed"
 
 		# The docker SDK automatically tracks the ID under the hood.
@@ -25,7 +26,7 @@ class DockerManager:
 		try:
 			cls.client.images.get(docker_image)
 		except docker.errors.NotFound:
-			print(f"image not found localy, pulling {docker_image} from dockerhub.")
+			print(f"image not found localy, pulling {docker_image} from dockerhub.", file=sys.stderr)
 
 			try:
 				cls.client.images.pull(docker_image)
@@ -59,7 +60,6 @@ class DockerManager:
 		Execute the given command inside the container object,
 		with a timeout, and a maximum byte to output.
 		"""
-
 		if not workdir:
 			workdir = self.workdir
 
