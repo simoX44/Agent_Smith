@@ -1,13 +1,22 @@
 import docker
+import os
 
 
 class DockerManager:
 	client = docker.from_env()
 
 	def __init__(self, docker_image: str):
-		self.container = self.run_container(docker_image)
+		try:
+			self.workdir = os.environ["TESTBED_PATH"]
+		except KeyError:
+			print("TESTBED_PATH not defined in .env\n"
+		 		  "Using default value '/testbed'")
+			self.workdir = "/testbed"
+
 		# The docker SDK automatically tracks the ID under the hood.
 		# You can still view it with container.id
+		self.container = self.run_container(docker_image)
+		self.verif_workdir()
 
 	@classmethod
 	def pull_image(cls, docker_image):
@@ -34,8 +43,15 @@ class DockerManager:
 		# Http will pull it here, stdio will run it immediately,
 		# because it already pulled it with pull_image()
 		container = cls.client.containers.run(docker_image, command="sleep infinity", detach=True)
-
 		return container
+
+	def verif_workdir(self):
+		"""Verify if the workdir exist inside the container"""
+		cmd = f'[ -d "{self.workdir}" ] && echo "valid workdir!"'
+		output = self.exec_command(cmd)
+
+		if output["output"] != "valid workdir!\n":
+			raise NotADirectoryError(f"Invalid workdir: '{self.workdir}' does not exist")			
 
 	def exec_command(self, command: str, workdir=None, timeout: int=5,
 				  max_bytes: int=10_000) -> dict[str, str | int]:
@@ -44,13 +60,17 @@ class DockerManager:
 		with a timeout, and a maximum byte to output.
 		"""
 
+		if not workdir:
+			workdir = self.workdir
+
 		api = self.client.api
 		exec_id = api.exec_create(
 			self.container.id,
 			cmd=[
 				"timeout", "--kill-after=5", str(timeout),
 				"/bin/bash", "-c", command
-			]
+			],
+			workdir=workdir
 		)
 
 		b_output, b_error, truncated = b"", b"", False
@@ -94,10 +114,10 @@ class DockerManager:
 		self.container.remove(force=True)
 
 
-# test
-if __name__ == "__main__":
-	try:
-		manager = DockerManager('debian:bookworm')
-		print(manager.exec_command("yes"))
-	finally:
-		manager.shutdown_container()
+# # test
+# if __name__ == "__main__":
+# 	try:
+# 		manager = DockerManager('swebench/sweb.eval.x86_64.sympy_1776_sympy-23534:latest')
+# 		print(manager.exec_command("yes"))
+# 	finally:
+# 		manager.shutdown_container()
