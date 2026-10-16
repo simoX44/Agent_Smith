@@ -6,6 +6,7 @@ from typing_extensions import Self
 from typing import List
 from dotenv import load_dotenv
 from agent_mbpp.error import ParsingError
+from agent_mbpp.models import MBPPTaskInput
 
 
 class Args(BaseModel):
@@ -16,6 +17,16 @@ class Args(BaseModel):
 
     @model_validator(mode="after")
     def validate_args(self) -> Self:
+        # Validate that all arguments are provided and non-empty,
+        # and that the task file is a valid JSON.
+        if self.task_file.strip() == "":
+            raise ParsingError("Task file path cannot be empty.")
+        if self.output.strip() == "":
+            raise ParsingError("output file path cannot be empty.")
+        if self.model_name.strip() == "":
+            raise ParsingError("model name cannot be empty.")
+        if self.provider_url.strip() == "":
+            raise ParsingError("provider URL cannot be empty.")
         try:
             with open(self.task_file, "r") as f:
                 json.load(f)
@@ -90,3 +101,17 @@ def get_api_keys(provider_url: str) -> List[str]:
             f" variable '{env_var_name}'."
         )
     return lst
+
+
+def load_task(task_file: str) -> MBPPTaskInput:
+    """Load the MBPP task from a JSON file."""
+    try:
+        with open(task_file, "r") as f:
+            data = json.load(f)
+        return MBPPTaskInput(**data)
+    except FileNotFoundError:
+        raise ParsingError(f"Task file '{task_file}' not found.")
+    except json.JSONDecodeError:
+        raise ParsingError(f"Task file '{task_file}' is not a valid JSON.")
+    except Exception as e:
+        raise ParsingError(f"Error loading task: {str(e)}")

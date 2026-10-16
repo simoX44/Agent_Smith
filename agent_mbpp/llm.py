@@ -29,9 +29,19 @@ class LLM:
 
     @handle_openai_errors
     def send_request(self, messages: list[dict], max_tokens: int = 200) -> LLMResult:
-        """Send a request to the LLM and handle errors."""
+        """Send a request to the LLM and handle errors.
+        Args:
+            messages (list[dict]): The messages to send to the LLM.
+            max_tokens (int): The maximum number of tokens to generate in the response.
+        Returns:
+            LLMResult: The result of the LLM request, including status, content, and token usage.
+        Raises:
+            LLMError: If an error occurs during the request.
+        """
         completion = self.client.chat.completions.create(
-            model=self.model_name, messages=messages, max_tokens=max_tokens
+            model=self.model_name,
+            messages=messages,
+            max_tokens=max_tokens
         )
         choice = completion.choices[0]
         content = choice.message.content
@@ -68,7 +78,7 @@ class LLM:
             raw_error=None,
         )
 
-    @handle_openai_error
+    @handle_openai_errors
     def __test(self) -> None:
         lst = self.client.models.list()
         if not any(model.id == self.model_name for model in lst.data):
