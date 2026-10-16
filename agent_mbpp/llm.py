@@ -1,6 +1,7 @@
 from openai import OpenAI
 from agent_mbpp.error import LLMError, handle_openai_errors
 from agent_mbpp.models import LLMResult, LLMResultStatus
+import time
 
 
 class LLM:
@@ -38,16 +39,20 @@ class LLM:
         Raises:
             LLMError: If an error occurs during the request.
         """
+        start = time.perf_counter()
         completion = self.client.chat.completions.create(
             model=self.model_name,
             messages=messages,
             max_tokens=max_tokens
         )
+        end = time.perf_counter()
+
         choice = completion.choices[0]
         content = choice.message.content
         finish_reason = choice.finish_reason
         input_tokens = completion.usage.prompt_tokens
         output_tokens = completion.usage.completion_tokens
+        request_time_ms = end - start
 
         if content is None:
             return LLMResult(
@@ -55,6 +60,7 @@ class LLM:
                 content=None,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                request_time_ms=request_time_ms,
                 finish_reason=finish_reason,
                 raw_error=None,
             )
@@ -65,6 +71,7 @@ class LLM:
                 content=content,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
+                request_time_ms=request_time_ms,
                 finish_reason=finish_reason,
                 raw_error=None,
             )
@@ -74,6 +81,7 @@ class LLM:
             content=content,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
+            request_time_ms=request_time_ms,
             finish_reason=finish_reason,
             raw_error=None,
         )

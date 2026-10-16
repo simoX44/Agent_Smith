@@ -1,7 +1,8 @@
 from enum import Enum, auto
 from pydantic import BaseModel, Field
 from typing import List, Optional
-import datetime
+from datetime import datetime
+
 
 class LLMResultStatus(Enum):
     """Enum representing the status of an LLM result."""
@@ -20,6 +21,7 @@ class LLMResult(BaseModel):
     content: str | None = Field(default=None)
     input_tokens: int = Field(default=0)
     output_tokens: int = Field(default=0)
+    request_time_ms: float
     finish_reason: str | None = Field(default=None)
     raw_error: str | None = None
 
