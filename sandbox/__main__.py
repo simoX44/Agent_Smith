@@ -11,7 +11,7 @@ BOLD = "\033[1m"
 RESET = "\033[0m"
 
 def read_config(config_file: str) -> SandboxConfig:
-    """Read the configuration file and return a SandboxConfig object."""
+    """Return validated JSON configuration or raise ValueError."""
     
     try:
         with open(config_file, "r") as f:
@@ -22,9 +22,11 @@ def read_config(config_file: str) -> SandboxConfig:
 
 
 def main() -> int:
+    """Run the interactive or piped CLI and return its exit code."""
     parser = argparse.ArgumentParser(description="Sandbox CLI")
     parser.add_argument("config_file", nargs="?")
 
+    # Accept one connection mode per invocation.
     connection = parser.add_mutually_exclusive_group()
     connection.add_argument("--mcp-stdio")
     connection.add_argument("--mcp-server")
@@ -54,6 +56,7 @@ def main() -> int:
                 f"{RED}{BOLD}:quit{RESET} {BOLD}to exit.{RESET}")
 
             while True:
+                # Gather one code block; a blank line submits it.
                 lines = []
 
                 while True:
@@ -85,6 +88,7 @@ def main() -> int:
     except EOFError:
         pass
     except KeyboardInterrupt:
+        # Conventional shell status for SIGINT: 128 + 2.
         exit_code = 130
     except Exception as e:
         print(f"{RED}{BOLD}Sandbox error:{RESET} {e}", file=sys.stderr)

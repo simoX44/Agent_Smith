@@ -5,6 +5,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 
 def run_test(
@@ -12,8 +13,10 @@ def run_test(
     task_input: MBPPTaskInput,
     *,
     timeout_seconds: float = 5.0,
-) -> dict:
-    def error(message: str) -> dict:
+) -> dict[str, Any]:
+    """Run a bounded test worker and return MCP-style text feedback."""
+    def error(message: str) -> dict[str, Any]:
+        """Return one error message in an MCP content dictionary."""
         return {"content": [{"type": "text", "text": message}]}
 
     payload = {
@@ -48,7 +51,7 @@ def run_test(
             )
 
         output.seek(0)
-        data = output.read(output_limit + 1)
+        data = output.read(output_limit + 1)  # Extra byte detects an oversized result.
 
     if len(data) > output_limit:
         return error(
@@ -71,12 +74,9 @@ def run_test(
 
 def _execute_tests(
     solution: str,
-    task_input: MBPPTaskInput,) -> dict:
+    task_input: MBPPTaskInput,) -> dict[str, Any]:
 
-    """ Run the MBPP tests against the solution code.
-    Args:
-        solution (str): The Python solution code to test.
-        task_input (MBPPTaskInput): The MBPP task input containing test cases."""
+    """Execute task imports, the solution, and assertions; return feedback."""
 
     result = []
     namespace = {"__builtins__": builtins }

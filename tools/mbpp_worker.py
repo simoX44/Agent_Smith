@@ -9,6 +9,7 @@ from tools.run_test import _execute_tests
 
 
 def main() -> None:
+    """Read a task, apply worker limits, and write one JSON result."""
     try:
         payload = json.load(sys.stdin)
         task = MBPPTaskInput.model_validate(payload["task"])
@@ -26,6 +27,7 @@ def main() -> None:
             (file_limit, file_limit),
         )
 
+        # Candidate prints must not corrupt the JSON response on stdout.
         with open(os.devnull, "w") as sink:
             with redirect_stdout(sink), redirect_stderr(sink):
                 result = _execute_tests(payload["solution"], task)

@@ -4,21 +4,25 @@ from agent.models import MBPPTaskInput
 from tools.run_test import run_test
 from fastmcp import FastMCP
 import argparse
+from typing import Any
 
 
 mcp = FastMCP("Agent-smith")
 
 class MBPPTool:
-    def __init__(self, task_input: MBPPTaskInput):
+    """Bind the MBPP test tool to one validated task."""
+    def __init__(self, task_input: MBPPTaskInput) -> None:
+        """Store the task used for candidate evaluation."""
         self.task_input = task_input
 
-    def run_tests(self, solution: str) -> dict:
-        """Run the candidate solution against the current MBPP task tests."""
+    def run_tests(self, solution: str) -> dict[str, Any]:
+        """Return test feedback for the candidate Python source."""
         return run_test(solution, self.task_input)
 
 
 def main() -> None:
 
+    """Load the task and serve MBPP tools, resources, and prompts."""
     parser = argparse.ArgumentParser(description="MBPP MCP server")
     parser.add_argument("input_file")
     parser.add_argument(
@@ -53,7 +57,7 @@ def main() -> None:
 
     @mcp.prompt()
     def mbpp_guidance(task_description: str) -> str:
-        """Provide guidance for solving an MBPP task."""
+        """Return instructions for solving and submitting an MBPP task."""
         return (
             f"Task: {task_description}\n"
             "Write a Python solution matching the required function signature.\n"

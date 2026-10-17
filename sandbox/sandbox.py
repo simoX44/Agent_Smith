@@ -1,8 +1,8 @@
 from sandbox.config import SandboxConfig
-from typing import Any, Callable
+from typing import Any, BinaryIO, Callable, Mapping, Sequence
 import builtins
 import io
-from types import ModuleType
+from types import FrameType, ModuleType
 import tempfile
 import time
 import resource
@@ -21,15 +21,19 @@ from contextlib import redirect_stdout, redirect_stderr
 
 
 class BoundedTextCapture(io.TextIOBase):
-    def __init__(self, file, limit: int):
+    """Capture a bounded UTF-8 prefix of a text stream."""
+    def __init__(self, file: BinaryIO, limit: int) -> None:
+        """Store the output file and byte limit."""
         self._file = file
-        self._capacity = limit + 1
+        self._capacity = limit + 1  # One extra byte marks truncated output.
         self._written = 0
 
     def writable(self) -> bool:
+        """Return True because this stream accepts writes."""
         return True
 
     def write(self, text: str) -> int:
+        """Capture available bytes and return the input character count."""
         remaining = self._capacity - self._written
 
         if remaining > 0:
@@ -43,9 +47,11 @@ class BoundedTextCapture(io.TextIOBase):
         return len(text)
 
     def flush(self) -> None:
+        """Flush buffered output to the backing file."""
         self._file.flush()
 
     def close(self) -> None:
+        """Flush the stream and close its backing file."""
         if not self.closed:
             try:
                 super().close()
@@ -58,6 +64,7 @@ class MCPToolError(RuntimeError):
 
 
 class Sandbox:
+    """Execute restricted Python and manage its MCP connection."""
     def __init__(
         self,
         config: SandboxConfig,
@@ -65,6 +72,7 @@ class Sandbox:
         mcp_server: str | None = None,
         max_output_bytes: int = 2000
     ) -> None:
+        """Store execution limits and an optional MCP connection target."""
         if mcp_stdio and mcp_server:
             raise ValueError(
                 "Use either mcp_stdio or mcp_server, not both."
@@ -84,6 +92,7 @@ class Sandbox:
         self.started = False
 
     def start(self) -> None:
+        """Connect to MCP and discover tools, if configured."""
         if self.started:
             return
 
@@ -123,6 +132,7 @@ class Sandbox:
 
     def close(self) -> None:
 
+        """Close MCP and reset state, propagating cleanup errors."""
         try:
             if self.mcp_client is not None:
                 self.mcp_client.stop()
@@ -138,9 +148,10 @@ class Sandbox:
         code: str,
         connection: Connection,
         unused_connection: Connection,
-        stdout_file,
-        stderr_file
+        stdout_file: BinaryIO,
+        stderr_file: BinaryIO,
     ) -> None:
+        """Run code in the child and send its result or control exception."""
         # The child must not retain the parent's endpoint.
         unused_connection.close()
         
@@ -154,13 +165,19 @@ class Sandbox:
             stderr_file,
             self.max_output_bytes,
         )
+        def send_to_parent(message: dict[str, Any]) -> None:
+            """Send a message unless the parent has already closed its pipe."""
+            try:
+                connection.send(message)
+            except (BrokenPipeError, ConnectionResetError, EOFError):
+                pass
 
         try:
             try:
                 result = self._execute(code)
 
             except KeyboardInterrupt:
-                connection.send({
+                send_to_parent({
                     "type": "control",
                     "exception": "KeyboardInterrupt",
                 })
@@ -172,14 +189,14 @@ class Sandbox:
                 if exit_code is not None and not isinstance(exit_code, (int, str)):
                     exit_code = "Sandbox requested exit."
 
-                connection.send({
+                send_to_parent({
                     "type": "control",
                     "exception": "SystemExit",
                     "code": exit_code,
                 })
 
             else:
-                connection.send({
+                send_to_parent({
                     "type": "result",
                     "result": result,
                 })
@@ -192,6 +209,7 @@ class Sandbox:
 
 
     def run(self, code: str) -> SandboxResult:
+        """Run Python in a child and return output, status, and any answer."""
         if not self.started:
             raise RuntimeError("Sandbox is not started.")
         
@@ -301,6 +319,7 @@ class Sandbox:
                                 "result": response,
                             }
                         finally:
+                            # MCP waiting does not consume the code's time budget.
                             deadline += time.monotonic() - mcp_started
                         
                         try:
@@ -372,6 +391,7 @@ class Sandbox:
                 process.close()
 
                 if result is not None:
+                    # Read output after stopping the child, including partial output.
                     limit = self.max_output_bytes
 
                     stdout_file.seek(0)
@@ -405,14 +425,14 @@ class Sandbox:
         self,
         tool_name: str,
         operation: str = "call_tool",
-    ) -> Callable:
-        """ Make a callable function for the given
-            tool name that calls the MCP client."""
-        def wrapper(**kwargs: Any):
+    ) -> Callable[..., Any]:
+        """Return a callable that forwards an MCP request to the parent."""
+        def wrapper(**kwargs: Any) -> Any:
+            """Return the MCP response or raise an MCPToolError."""
             if self.connection is None:
                 raise ValueError("Sandbox connection is not initialized.")
             
-            remaining_time = signal.alarm(0)
+            remaining_time = signal.alarm(0)  # Pause the child alarm during MCP.
             try:
                 self.connection.send({
                     "type": "mcp_call",
@@ -443,8 +463,7 @@ class Sandbox:
         return wrapper
 
     def _get_tools(self) -> dict[str, object]:
-        """ Get a dictionary of tool names to callable functions
-            that call the MCP client.""" 
+        """Return discovered tools and MCP helpers as Python callables."""
 
         if self.tools == None:
             raise ValueError("Tools are not available.")
@@ -461,10 +480,12 @@ class Sandbox:
             )
         return tools
 
-    def _make_safe_import(self):
+    def _make_safe_import(self) -> Callable[..., ModuleType]:
+        """Return an import function that enforces the allowlist."""
         allowed_imports = self.config.authorized_imports
 
         def is_allowed(name: str) -> bool:
+            """Return whether a module matches an exact or wildcard rule."""
             return name in allowed_imports or any(
                 name == pattern[:-2]
                 or name.startswith(pattern[:-2] + ".")
@@ -473,12 +494,13 @@ class Sandbox:
             )
 
         def safe_import(
-            name,
-            globals=None,
-            locals=None,
-            fromlist=(),
-            level=0,
-        ):
+            name: str,
+            globals: dict[str, Any] | None = None,
+            locals: Mapping[str, Any] | None = None,
+            fromlist: Sequence[str] = (),
+            level: int = 0,
+        ) -> ModuleType:
+            """Return an allowed module with restricted helpers filtered out."""
             if level != 0:
                 raise ImportError(
                     "Relative imports are not supported in the sandbox."
@@ -489,10 +511,32 @@ class Sandbox:
                     f"Import of '{name}' is not allowed in the sandbox."
                 )
 
+            for imported_name in fromlist or ():
+                if imported_name.startswith("_"):
+                    raise PermissionError(
+                        "Importing private names is blocked in the sandbox."
+                    )
+
             module = builtins.__import__(
                 name, globals, locals, fromlist, level
             )
 
+            restricted_names = {
+                "operator": {"attrgetter", "methodcaller"},
+                "string": {"Formatter"},
+            }
+
+            if module.__name__ in restricted_names:
+                restricted = ModuleType(module.__name__)
+                blocked = restricted_names[module.__name__]
+
+                for attribute, value in vars(module).items():
+                    if attribute.startswith("_") or attribute in blocked:
+                        continue
+
+                    setattr(restricted, attribute, value)
+
+                module = restricted 
             # Check module objects exposed by a from-import.
             names = fromlist or ()
 
@@ -520,6 +564,7 @@ class Sandbox:
 
 
     def _validate_code(self, code: str) -> None:
+        """Reject direct access to private names and frame internals."""
         tree = ast.parse(code)
 
         blocked_attributes = {
@@ -545,17 +590,36 @@ class Sandbox:
                     )
 
     def _install_filesystem_guard(self) -> None:
-        def audit(event, args):
+        """Install a child audit hook for supported filesystem operations."""
+        def audit(event: str, args: tuple[Any, ...]) -> None:
 
+            """Reject filesystem events that violate the path policy."""
             if event not in {
-                "open",
-                "os.listdir",
-                "os.scandir",
-                "os.remove",
-                "os.rmdir",
+                "open", "os.listdir", "os.scandir",
+                "os.remove", "os.rmdir", "os.mkdir",
+                "os.rename", "os.link", "os.symlink",
+                "os.chmod", "os.chown", "os.utime", "os.truncate",
             }:
                 return
+            
+            if event in {"os.chmod", "os.chown", "os.utime", "os.truncate"}:
+                raise PermissionError(
+                    "Changing file metadata or truncating files is not supported "
+                    "in the sandbox. Use MCP tools."
+                )
 
+            if event in {"os.rename", "os.link", "os.symlink"}:
+                raise PermissionError(
+                    "Renaming and creating links are not supported "
+                    "in the sandbox. Use MCP tools."
+                ) 
+
+            if event == "os.mkdir":
+                # mkdir reports (path, mode, dir_fd); deletion uses (path, dir_fd).
+                if args[2] not in (None, -1):
+                    raise PermissionError(
+                        "Directory creation using a directory descriptor is blocked."
+                    )
             if event in {"os.remove", "os.rmdir"}:
                 if args[1] not in (None, -1):
                     raise PermissionError(
@@ -579,9 +643,30 @@ class Sandbox:
                 )
 
         sys.addaudithook(audit)
+    
+    def _install_process_guard(self) -> None:
+        """Install a child audit hook that blocks process creation."""
+        def audit(event: str, args: tuple[Any, ...]) -> None:
+            """Reject audited commands, forks, and subprocess launches."""
+            if event in {
+                "os.system",
+                "os.exec",
+                "os.spawn",
+                "os.posix_spawn",
+                "os.fork",
+                "os.forkpty",
+                "subprocess.Popen",
+            }:
+                raise PermissionError(
+                    "Starting external processes is blocked in the sandbox."
+                )
 
-    def _install_network_guard(self):
-        def audit(event, args):
+        sys.addaudithook(audit)
+    
+    def _install_network_guard(self) -> None:
+        """Install a child audit hook that blocks socket events."""
+        def audit(event: str, args: tuple[Any, ...]) -> None:
+            """Reject socket operations in generated code."""
             if event.startswith("socket."):
                 raise PermissionError(
                     "Network access is blocked in the sandbox."
@@ -589,6 +674,7 @@ class Sandbox:
         return sys.addaudithook(audit)
 
     def _is_allowed_path(self, path: str) -> bool:
+        """Return whether the resolved path is inside an allowed directory."""
         resolved = Path(path).resolve()
 
         return any(
@@ -597,19 +683,10 @@ class Sandbox:
         )
 
     def _execute(self, code: str) -> SandboxResult:
-        """
-        Execute the given code in a sandboxed environment.
-        Returns a dictionary with the execution result or error.
-        """
+        """Execute restricted Python and return a structured SandboxResult."""
 
-        def signal_handler(signum, frame):
-            """ Handle the timeout signal by raising a TimeoutError.
-            args:
-                the args not used in this function because we
-                only need to raise the TimeoutError when the signal is received.
-                    signum: The signal number.
-                    frame: The current stack frame (not used).
-            """
+        def signal_handler(signum: int, frame: FrameType | None) -> None:
+            """Raise TimeoutError when the execution alarm fires."""
             raise TimeoutError("Execution time exceeded the limit.")
 
         BLOCKED = {
@@ -620,15 +697,16 @@ class Sandbox:
             "vars", "globals", "locals", "dir",
             "help", "breakpoint", "exit", "quit",
         }       
-        # create a safe builtins dictionary by filtering out blocked functions
+        # Build a separate builtin namespace for generated code.
         safe_builtins = {
             name: func 
             for name, func in vars(builtins).items()
             if name not in BLOCKED
         }
-        # then add your safe_import back
+        # Route Python import statements through the allowlist.
         safe_builtins["__import__"] = self._make_safe_import()
         
+        # Ordinary except Exception blocks must not swallow submission.
         completion_signal = type(
             "_FinalAnswerException",
             (BaseException,),
@@ -650,8 +728,10 @@ class Sandbox:
             "_answer_state": answer_state,
         }
 
+        # Define the helper here so its globals do not expose this host module.
         exec(
-            "def final_answer(solution):\n"
+            "def final_answer(solution: str) -> None:\n"
+            "    \"\"\"Record the first answer and signal completion.\"\"\"\n"
             "    if not isinstance(solution, str):\n"
             "        raise TypeError('final_answer() requires a string.')\n"
             "    if not _answer_state['submitted']:\n"
@@ -665,17 +745,13 @@ class Sandbox:
 
         if self.tools is not None:
             safe_globals.update(self._get_tools()) 
-        # Convert MB to bytes
+        # RLIMIT_AS limits the child's virtual address space in bytes.
         limit = self.config.max_memory_mb * 1024 * 1024
-        #raise a MemoryError if the limit is exceeded
         resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
     
-        # set the signal handler for the alarm signal 
-        # 'arg 1 is the signal number'
-        # 'arg 2 is the function to call when the signal is received'
+        # The child alarm complements the parent's execution deadline.
         signal.signal(signal.SIGALRM, signal_handler)
         
-        # set an alarm for the maximum execution time
         signal.alarm(self.config.max_execution_time_seconds)
         
         stdout_capture = self._stdout_capture
@@ -687,6 +763,7 @@ class Sandbox:
             with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
                 self._install_filesystem_guard()
                 self._install_network_guard()
+                self._install_process_guard()
                 self._validate_code(code) 
                 exec(code, safe_globals)
 
@@ -742,6 +819,7 @@ class Sandbox:
         
 
     def get_manual(self) -> str:
+        """Return execution rules and dynamically discovered tool schemas."""
         if not self.started:
             raise RuntimeError("Sandbox is not started.")
 
@@ -802,11 +880,4 @@ class Sandbox:
                 "Use print() to make their results visible in observations.",
             ])
 
-        return "\n".join(sections) 
-
-
-
-
-
-
-
+        return "\n".join(sections)
