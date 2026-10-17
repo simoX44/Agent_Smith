@@ -1,4 +1,5 @@
 import re
+import json
 from agent_mbpp.llm import LLM, LLMResult
 from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent_mbpp.parsing import load_task
@@ -6,12 +7,14 @@ from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
 from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP
 from typing import List
 
+
 # ANSI Color Codes
 RED = "\033[91m"
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
 BLUE = "\033[94m"
 RESET = "\033[0m"
+
 
 class MBPPAgent:
     def __init__(self,
@@ -41,10 +44,10 @@ class MBPPAgent:
         task: MBPPTaskInput = load_task(task_file)
         print(f"Loaded task: {task.task_id}")
         solution: SolutionOutput = self.run(task)
-        # print(f"Solution found: {solution}")
-        # with open(output_file, "w") as f:
-        #     json.dump(solution.model_dump(), f, indent=4)
-        #     print(f"solution has been put in {output_file}")
+        # # Write the solution to the output JSON file
+        with open(output_file, "w") as f:
+            json.dump(solution.model_dump(), f, indent=4)
+            print(f"solution has been put in {output_file}")
         return solution
 
     def _init_user_context(self, task: MBPPTaskInput) -> None:
@@ -55,9 +58,9 @@ class MBPPAgent:
             f"Your solution must pass these tests:\n{tests}")
 
     def update_steps(self,
-                 code: str,
-                 model_response: LLMResult,
-                 sandbox_result: SandboxResult) -> None:
+                     code: str,
+                     model_response: LLMResult,
+                     sandbox_result: SandboxResult) -> None:
         self.step_counter += 1
         step = StepMetrics(
             step=self.step_counter,
@@ -93,30 +96,46 @@ class MBPPAgent:
         """Run the MBPP agent on a given task."""
         # Prepare the messages for the LLM
         self._init_user_context(task)
-
+        # print(f"{YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.sanbox.get_manual()}{RESET}")
+        i = 0
         for n in range(10):
             messages = [
-                {"role": "system", "content": SYSTEM_PROMPT_MBPP},
-                {"role": "user", "content": self.user_context},
+                {"role": "system",
+                 "content": SYSTEM_PROMPT_MBPP},
+                {"role": "user",
+                 "content": self.user_context},
             ]
 
             # Generate a solution using the LLM
-            llm_response: LLMResult = self.llm.send_request(messages, 2000)
+            llm_response: LLMResult = self.llm.send_request(messages, 6000)
             print(f"\nLLM Result: {llm_response}")
             code = self.extract_code(llm_response.content)
             print(f"\nCode Extracted: {code}")
             result: SandboxResult = self.sanbox.run(code)
             print(f"\nSandbox Result{result}")
-            if result.final_answer:
-                break
             self.update_steps(code, llm_response, result)
             self._update_user_context(code, result)
+            if result.final_answer:
+                i = n
+                break
 
         print(f"{GREEN} {self.steps}{RESET}")
 
         solution = SolutionOutput(
-            
+            task_id=str(task.task_id),
+            benchmark="mbpp",
+            success=True,
+            solution=code,
+            system_prompt=SYSTEM_PROMPT_MBPP,
+            iterations=i,
+            total_requests=i,
+            total_input_tokens=sum([step.input_tokens for
+                                    step in self.steps]),
+            total_output_tokens=sum([step.output_tokens for
+                                     step in self.steps]),
+            total_time_seconds=sum([step.request_time_ms for
+                                    step in self.steps]),
+            steps=self.steps
         )
-        # # Write the solution to the output JSON file
-        with open(self.output_file, "w") as f:
-            json.dump(solution, f, indent=4)
+
+        return solution

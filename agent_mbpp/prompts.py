@@ -20,7 +20,7 @@ what you tested.
 - run_tests(solution=src) runs the task's own tests, so omit test_list. It \
 returns {"success": bool, "output": str}; "output" names the first failing \
 test and its assertion.
-- Call final_answer(src) only after you have SEEN "success": true.
+- Call final_answer(src) only after all the tests show PASS.
 - On a failure, print the actual value beside the expected one, change only \
 what that difference shows, and re-run. Never rewrite the whole function.
 

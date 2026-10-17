@@ -65,7 +65,7 @@ def run_test(
     ):
         return error("Test worker returned an invalid result.")
 
-    return result 
+    return result
 
 
 
