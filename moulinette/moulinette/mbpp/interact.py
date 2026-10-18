@@ -89,6 +89,7 @@ def run_code_in_docker(
         Tuple of (success: bool, output: str)
     """
     client = docker.from_env()
+    client.images.pull(image)
     container = None
 
     try:
