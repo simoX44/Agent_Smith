@@ -1,6 +1,6 @@
 SYSTEM_PROMPT_MBPP = """\
 You write one Python function, check it with run_tests, and return its \
-source. You work in a stateful Python sandbox: variables persist between \
+source. You work in a stateful Python sandbox: variables don't persist between \
 your steps.
 
 Reply with exactly one Thought line, then one code block. Nothing after the \

@@ -54,8 +54,8 @@ class MBPPAgent:
         tests = "\n".join(task.test_list)
         self.user_context = (
             f"{task.task_definition}\n\n"
-            f"Function Signature: {task.function_definition}\n\n"
-            f"Your solution must pass these tests:\n{tests}")
+            f"Function Signature: {task.function_definition}\n\n")
+            # f"Your solution must pass these tests:\n{tests}")
 
     def update_steps(self,
                      code: str,
@@ -107,7 +107,7 @@ class MBPPAgent:
             ]
 
             # Generate a solution using the LLM
-            llm_response: LLMResult = self.llm.send_request(messages, 6000)
+            llm_response: LLMResult = self.llm.send_request(messages, 2000)
             print(f"\nLLM Result: {llm_response}")
             code = self.extract_code(llm_response.content)
             print(f"\nCode Extracted: {code}")
