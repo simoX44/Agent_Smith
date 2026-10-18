@@ -2,13 +2,48 @@ from .docker_manager import DockerManager
 from .parsing import parse_task_file, parse_server_args
 from fastmcp import FastMCP
 import os
+import shlex
 import sys
+
+
+# Executed inside the container by edit_file.
+# The path, old_str and new_str arrive through sys.argv, never inside
+# the code itself, so quotes, backslashes, $ or newlines can't break it.
+EDIT_FILE_SCRIPT = """
+import sys
+
+path, old, new = sys.argv[1:4]
+if not old:
+    sys.exit("Error: old_str is empty")
+
+try:
+    # newline="" keeps the file's original line endings (\\r\\n stays \\r\\n)
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+except OSError as e:
+    sys.exit(f"Error: cannot read {path}: {e}")
+
+n = text.count(old)
+if n != 1:
+    sys.exit(f"Error: old_str found {n} times in {path}, expected exactly 1")
+
+with open(path, "w", encoding="utf-8", newline="") as f:
+    f.write(text.replace(old, new, 1))
+print(f"Successfully edited {path}")
+"""
 
 
 class SWEBenchServer:
 	def __init__(self, docker_image: str, transport: str,
 			  eval_script: str, host: str, port: int) -> None:
-		self.docker_manager = DockerManager(docker_image)
+		try:
+			self.workdir = os.environ["TESTBED_PATH"]
+		except KeyError:
+			print("TESTBED_PATH not defined in .env\n"
+		 		  "Using default value '/testbed'", file=sys.stderr)
+			self.workdir = "/testbed"
+
+		self.docker_manager = DockerManager(docker_image, self.workdir)
 
         # initialise the server
 		self.server = FastMCP("SWE_bench server")
@@ -46,14 +81,17 @@ class SWEBenchServer:
 			format the code output:
 				file:line:content ---> absolute/path/to/file:line content
 			"""
-			blocks = output.split(":", 2)
+			lines = []
+			for line in output.splitlines():
+				blocks = line.split(":", 2)
 
-			# Just in case of buggy output
-			if len(blocks) != 3:
-				return output
+				# Keep lines that don't match (truncation notice, errors...)
+				if len(blocks) != 3:
+					lines.append(line)
+				else:
+					lines.append(f"{blocks[0]}:{blocks[1]} {blocks[2]}")
 
-			blocks[0] = "/testbed" + blocks[0]
-			return (f"{blocks[0]}:{blocks[1]} {blocks[2]}")
+			return "\n".join(lines)
 
 		############# verifying Kane ################
 		@self.server.tool
@@ -66,58 +104,71 @@ class SWEBenchServer:
 
 		############# File system tools #############
 		@self.server.tool
-		def read_file(filepath, start_line, end_line) -> dict[str, str | int]:
+		def read_file(filepath: str, start_line: int, end_line: int) -> dict[str, str | int]:
 			"""Read the content of a file with line numbers."""
 
+			# A pipe needs bash, so every value is quoted/cast before interpolation
 			return self.docker_manager.exec_command(
-				f"cat -n {filepath} | sed -n '{end_line + 1}q;{start_line},{end_line}p'"
+				f"cat -n {shlex.quote(filepath)} | sed -n '{int(start_line)},{int(end_line)}p'"
 				)
 
 		@self.server.tool
-		def edit_file(filepath, old_str, new_str) -> dict[str, str | int]:
-			"""Replace an exact string in a file with a new string."""
+		def edit_file(filepath: str, old_str: str, new_str: str) -> dict[str, str | int]:
+			"""
+			Replace an exact string in a file with a new string.
+			old_str must appear exactly once in the file.
+			"""
 
+			# list form: no shell, each argument reaches python untouched
 			return self.docker_manager.exec_command(
-				f"sed -i 's/{old_str}/{new_str}/g' {filepath}"
-				)
+				["python", "-c", EDIT_FILE_SCRIPT, filepath, old_str, new_str]
+			)
 
 		@self.server.tool
-		def list_files(directory, pattern) -> dict[str, str | int]:
+		def list_files(directory: str, pattern: str) -> dict[str, str | int]:
 			"""List files in a directory matching a given pattern."""
 
 			return self.docker_manager.exec_command(
-				f"ls -la {pattern} {directory}"
+				["find", directory, "-name", pattern]
 			)
 
 		############# Code search tools #############
 		@self.server.tool
-		def search_code(pattern, file_pattern) -> dict[str, str | int]:
+		def search_code(pattern: str, file_pattern: str) -> dict[str, str | int]:
 			"""Perform a grep-like search in the codebase."""
 
+			# -e protects patterns that start with "-"
 			output = self.docker_manager.exec_command(
-				f'grep -rn --include="{file_pattern}" {pattern} .'
+				["grep", "-rn", f"--include={file_pattern}", "-e", pattern, self.workdir]
 			)
 			output["output"] = format_code_tools_output(output["output"])
 			return output
 
 		@self.server.tool
-		def search_function_or_class_definition_in_code(name) -> dict[str, str | int]:
+		def search_function_or_class_definition_in_code(name: str) -> dict[str, str | int]:
 			"""Find the definition of a function or a class."""
 
+			# -E is needed for | and \s, \b avoids matching "foo" in "foobar"
 			output = self.docker_manager.exec_command(
-				f'grep -rn "(def|class)\s+{name}" .'
+				["grep", "-rnE", "--include=*.py",
+				 rf"^\s*(async\s+)?(def|class)\s+{name}\b", self.workdir]
 			)
 			output["output"] = format_code_tools_output(output["output"])
 			return output
 
 		@self.server.tool
-		def find_references(name, filepath, line) -> dict[str, str | int]:
-			"""Find all usages of a symbol (function or class)."""
+		def find_references(name: str, filepath: str = "", line: int = 0) -> dict[str, str | int]:
+			"""
+			Find all usages of a symbol (function or class) in the codebase.
+			filepath and line (where the symbol is defined) are optional hints.
+			"""
 
+			# -w matches whole words only: "foo" won't match "foobar"
+			# -F treats name as plain text, not a regex
 			output = self.docker_manager.exec_command(
-				f"sed -n '{line + 1};{line},{line}p' {filepath} | grep -n {name}"
+				["grep", "-rnwF", "--include=*.py", "-e", name, self.workdir]
 			)
-			output = format_code_tools_output(f"{filepath}:{output['output']}")
+			output["output"] = format_code_tools_output(output["output"])
 			return output
 
 		############# Execution tools #############

@@ -1,21 +1,14 @@
 import docker
-import os
 import sys
 
 
 class DockerManager:
 	client = docker.from_env()
 
-	def __init__(self, docker_image: str):
-		try:
-			self.workdir = os.environ["TESTBED_PATH"]
-		except KeyError:
-			print("TESTBED_PATH not defined in .env\n"
-		 		  "Using default value '/testbed'", file=sys.stderr)
-			self.workdir = "/testbed"
-
+	def __init__(self, docker_image: str, workdir: str):
 		# The docker SDK automatically tracks the ID under the hood.
 		# You can still view it with container.id
+		self.workdir = workdir
 		self.container = self.run_container(docker_image)
 		self.verif_workdir()
 
@@ -48,28 +41,35 @@ class DockerManager:
 
 	def verif_workdir(self):
 		"""Verify if the workdir exist inside the container"""
-		cmd = f'[ -d "{self.workdir}" ] && echo "valid workdir!"'
-		output = self.exec_command(cmd)
+		# run from "/" because docker can't chdir into a workdir that doesn't exist
+		output = self.exec_command(["test", "-d", self.workdir], workdir="/")
 
-		if output["output"] != "valid workdir!\n":
-			raise NotADirectoryError(f"Invalid workdir: '{self.workdir}' does not exist")			
+		if output["exit_code"] != 0:
+			print(output["errors"], file=sys.stderr)
+			raise NotADirectoryError(f"Invalid workdir: '{self.workdir}' does not exist")
 
-	def exec_command(self, command: str, workdir=None, timeout: int=5,
+	def exec_command(self, command: str | list[str], workdir=None, timeout: int=5,
 				  max_bytes: int=10_000) -> dict[str, str | int]:
 		"""
 		Execute the given command inside the container object,
 		with a timeout, and a maximum byte to output.
+
+		command can be:
+			- a list: executed directly, every element is passed as-is
+			  to the program (no shell, so no quoting/escaping issues).
+			- a string: executed with bash -c (pipes, &&, globs...).
+			  Any user value inside it must be wrapped with shlex.quote().
 		"""
 		if not workdir:
 			workdir = self.workdir
 
+		if isinstance(command, str):
+			command = ["/bin/bash", "-c", command]
+
 		api = self.client.api
 		exec_id = api.exec_create(
 			self.container.id,
-			cmd=[
-				"timeout", "--kill-after=5", str(timeout),
-				"/bin/bash", "-c", command
-			],
+			cmd=["timeout", "--kill-after=5", str(timeout), *command],
 			workdir=workdir
 		)
 

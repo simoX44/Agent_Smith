@@ -30,7 +30,9 @@ def main_loop(args: Args, task_input: SWEBenchTaskInput):
 	# print(code)
 
     # sandbox execution and output
-	out = sandbox.run('read_file(filepath="PULL_REQUEST_TEMPLATE.md", start_line=1, end_line=20)')
+    
+	out = sandbox.run('edit_file(filepath="PULL_REQUEST_TEMPLATE.md", old_str="Fixes #1234", new_str="Fixes #4321")\n'
+                    'read_file(filepath="PULL_REQUEST_TEMPLATE.md", start_line=1, end_line=20)')
 	sandbox.close()
 # list_files(directory="/testbed", pattern="*.py")
 	print(out.stdout)
