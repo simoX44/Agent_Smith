@@ -203,6 +203,7 @@ class MoulinetteCLI:
             print(red(f"Unknown benchmark: {benchmark}"))
             sys.exit(1)
 
+        print(f"EVAL_RESULT: {eval_result}")
         print(f"Correctness: {status_color(passed, 'PASSED', 'FAILED')}")
 
         # Step 2: Metrics validation (unless skipped)
