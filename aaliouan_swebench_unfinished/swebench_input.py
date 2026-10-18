@@ -1,6 +1,5 @@
 from pydantic import Field, BaseModel, model_validator
 from pathlib import Path
-import os
 
 
 class SWEBenchTaskInput(BaseModel):
