@@ -99,7 +99,9 @@ class Sandbox:
             self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
             for tool in self.tools:
-                if tool["name"] in {"final_answer", "__builtins__",
+                if tool["name"] in {
+                    "final_answer",
+                    "__builtins__",
                     "list_resources",
                     "read_resource",
                     "list_prompts",
@@ -254,7 +256,7 @@ class Sandbox:
 
                     if message["type"] == "mcp_call":
                         mcp_started = time.monotonic()
-                        
+
                         try:
                             if self.mcp_client is None:
                                 raise RuntimeError(
@@ -283,7 +285,7 @@ class Sandbox:
                                     arguments=arguments.get("arguments"),
                                 )
                             else:
-                                raise ValueError(f"Unknown MCP operation: {operation}") 
+                                raise ValueError(f"Unknown MCP operation: {operation}")
 
                         except Exception as e:
                             reply = {
@@ -299,12 +301,11 @@ class Sandbox:
                             }
                         finally:
                             deadline += time.monotonic() - mcp_started
-                        
+
                         try:
                             parent_conn.send(reply)
                         except (BrokenPipeError, EOFError, OSError):
                             break
-
 
                     elif message["type"] == "control":
                         if message["exception"] == "KeyboardInterrupt":
@@ -314,7 +315,6 @@ class Sandbox:
                             raise SystemExit(message.get("code"))
 
                         raise RuntimeError("Unknown child control exception.")
-
 
                     elif message["type"] == "result":
                         result = message["result"]
@@ -391,12 +391,9 @@ class Sandbox:
                     result.stderr = stderr_data[:limit].decode(
                         "utf-8", errors="replace"
                     )
-              
-
             finally:
                 stdout_file.close()
                 stderr_file.close()
-        
 
     def _make_callable(
         self,
@@ -408,7 +405,7 @@ class Sandbox:
         def wrapper(**kwargs: Any):
             if self.connection is None:
                 raise ValueError("Sandbox connection is not initialized.")
-            
+
             remaining_time = signal.alarm(0)
             try:
                 self.connection.send({
@@ -426,7 +423,7 @@ class Sandbox:
                     error.original_type = response.get(
                         "error_type", "MCPToolError"
                     )
-                    raise error 
+                    raise error
 
                 if response.get("type") == "mcp_response":
                     return response["result"]
@@ -449,9 +446,9 @@ class Sandbox:
         tools: dict[str, object] = {}
         for tool in self.tools:
             tools[tool["name"]] = self._make_callable(tool["name"])
-        for operation in ( "list_resources",  "read_resource", "list_prompts",
-                            "get_prompt",):
-        
+        for operation in ("list_resources",  "read_resource", "list_prompts",
+                          "get_prompt",):
+
             tools[operation] = self._make_callable(
                 tool_name=operation,
                 operation=operation,
@@ -513,8 +510,6 @@ class Sandbox:
             return module
 
         return safe_import
-
-
 
     def _validate_code(self, code: str) -> None:
         tree = ast.parse(code)
