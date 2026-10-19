@@ -3,10 +3,7 @@ from typing import List, Literal
 
 
 class SandboxConfig(BaseModel):
-    """Sandbox configuration for student solutions.
-    Uses allowlist approach: only imports in authorized_imports are allowed.
-    Everything else is blocked by default.
-    """
+    """Configure allowed imports, filesystem paths, and execution limits."""
     authorized_imports: List[str] = Field(
         default_factory=lambda: [
             "math", "math.*", "collections",
@@ -24,6 +21,7 @@ class SandboxConfig(BaseModel):
 
 
 class SandboxError(BaseModel):
+    """Describe an execution failure and its optional MCP operation."""
     kind: Literal[
         "syntax", "runtime", "security", "mcp", "infrastructure"
     ]
@@ -33,6 +31,7 @@ class SandboxError(BaseModel):
 
 
 class SandboxResult(BaseModel):
+    """Hold execution status, captured streams, errors, and a final answer."""
     status: Literal[
         "ok",
         "final_answer",

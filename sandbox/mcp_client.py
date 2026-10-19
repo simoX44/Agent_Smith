@@ -12,12 +12,13 @@ from fastmcp.client.transports import StdioTransport
 import math
 
 class MCPClient:
+    """Expose synchronous MCP operations backed by an event-loop thread."""
     def __init__(self, server: str, timeout: float = 30.0, 
                  init_timeout: float = 10.0,
                  shutdown_timeout: float = 3.0,
                  startup_timeout: float = 15.0
                  ) -> None:
-     
+        """Configure connection deadlines and prepare the event-loop thread."""
         for name, value in (
             ("timeout", timeout),
             ("init_timeout", init_timeout),
@@ -50,8 +51,9 @@ class MCPClient:
 
         self.started = False
 
-    def _build_transport(self, server: str) -> Any:
-        # HTTP / Streamable HTTP
+    def _build_transport(self, server: str) -> str | StdioTransport:
+        """Return an HTTP URL or a subprocess-backed stdio transport."""
+        # HTTP connects to an existing server; stdio launches the command.
         if server.startswith(("http://", "https://")):
             return server
 
@@ -68,6 +70,7 @@ class MCPClient:
         )
 
     def _run_loop(self) -> None:
+        """Run the loop, then cancel remaining tasks and close it."""
         asyncio.set_event_loop(self.loop)
 
         try:
@@ -98,6 +101,7 @@ class MCPClient:
                 self.loop.close()
 
     async def _run_client(self) -> None:
+        """Keep the MCP session open until shutdown is requested."""
         self.stop_event = asyncio.Event()
 
         try:
@@ -113,10 +117,11 @@ class MCPClient:
             self.client = None
 
     def start(self) -> None:
+        """Start the session or raise its startup error after cleanup."""
         if self.started:
             raise RuntimeError("MCP client is already started.")
 
-        # Restart support comes in the next step.
+        # Python threads cannot be started twice; use a new client after stop().
         if self.thread.ident is not None or self.loop.is_closed():
             raise RuntimeError(
                 "This MCPClient has already been stopped; create a new instance."
@@ -155,18 +160,14 @@ class MCPClient:
             try:
                 self.stop()
             except Exception as cleanup_error:
-                startup_error.add_note(
-                    f"Cleanup also failed: {cleanup_error!r}"
-                )
-                raise startup_error
+                raise startup_error from cleanup_error 
 
             raise 
 
     def stop(self) -> None:
-        
-        # check if the thread is alive before attempting to stop
+        """Request session shutdown and stop the event-loop thread."""
+        # Also allow cleanup before startup or after an earlier stop.
         if not self.thread.is_alive():
-            # check if the loop is closed before attempting to close it
             if not self.loop.is_closed():
                 self.loop.close()
             self.started = False
@@ -188,6 +189,7 @@ class MCPClient:
                     )
 
         finally:
+            # Stop the loop even when session cleanup raises an error.
             self.loop.call_soon_threadsafe(self.loop.stop)
             self.thread.join(
                 timeout=self.shutdown_timeout + 1
@@ -204,6 +206,7 @@ class MCPClient:
             self.stop_event = None
 
     def list_resources(self) -> list[dict[str, Any]]:
+        """Return the server resource descriptions as JSON-compatible dicts."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
@@ -224,6 +227,7 @@ class MCPClient:
         ]
     
     def read_resource(self, uri: str) -> list[dict[str, Any]]:
+        """Return the content blocks for a resource URI."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
@@ -244,6 +248,7 @@ class MCPClient:
         ]
     
     def list_tools(self) -> list[dict[str, Any]]:
+        """Return the dynamically discovered tool descriptions and schemas."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
@@ -264,6 +269,7 @@ class MCPClient:
         ]
 
     def list_prompts(self) -> list[dict[str, Any]]:
+        """Return available prompt descriptions and argument definitions."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
@@ -288,6 +294,7 @@ class MCPClient:
         name: str,
         arguments: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        """Return a rendered prompt using the supplied arguments."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
@@ -309,6 +316,7 @@ class MCPClient:
         tool_name: str,
         arguments: dict[str, Any],
     ) -> Any:
+        """Return a tool result as parsed data or content blocks."""
         if self.client is None:
             raise RuntimeError("MCP client is not started.")
 
