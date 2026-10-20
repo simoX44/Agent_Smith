@@ -1,18 +1,18 @@
 from fastmcp import FastMCP
 from typing import Dict, Any
 
-server = FastMCP("Agent Smith: MBPP Tools")
+mcp = FastMCP("Agent Smith: MBPP Tools")
 
 
-@server.tool()
+@mcp.tool()
 def run_tests() -> Dict[str, Any]:
-    print("HELLO Tests")
+    pass
 
 
-@server.tool()
-def hello_world() -> str:
-    return "Hello world"
+@mcp.tool()
+def hello_world() -> None:
+    print("Hello world")
 
 
 if __name__ == "__main__":
-    server.run(show_banner=False)
+    mcp.run(show_banner=False)
