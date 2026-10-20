@@ -5,6 +5,7 @@ from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent_mbpp.parsing import load_task
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
 from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP
+from agent_mbpp.error import SandboxError
 from typing import List
 
 
@@ -30,12 +31,15 @@ class MBPPAgent:
         self.steps: List[StepMetrics] = []
 
     def _init_sandbox(self) -> Sandbox:
+        # try:
         conf = SandboxConfig()
         sandbox = Sandbox(
             config=conf,
-            mcp_stdio="python3 mcp_tools_mbpp.py cache/mbpp_task.json")
+            mcp_stdio=f"python3 mcp_tools_mbpp.py cache/mbpp_task.json")
         sandbox.start()
         return sandbox
+        # except Exception as e:
+        #     raise SandboxError(f"Failed to initialize Sandbox. Error: {e}")
 
     def run_task_from_file(self,
                            task_file: str,
@@ -85,7 +89,7 @@ class MBPPAgent:
             f"\n\nSandbox Output: {str(result)}"
         )
         self.user_context = new_context
-        print(f"{YELLOW}UPDATED PROMPT: \n{self.user_context}{RESET}")
+        # print(f"{YELLOW}UPDATED PROMPT: \n{self.user_context}{RESET}")
 
     @staticmethod
     def extract_code(text: str) -> str:
@@ -96,7 +100,8 @@ class MBPPAgent:
         """Run the MBPP agent on a given task."""
         # Prepare the messages for the LLM
         self._init_user_context(task)
-        # print(f"{YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.sanbox.get_manual()}{RESET}")
+        # print(f"SYSTEM: {YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.sanbox.get_manual()}{RESET}")
+        # print(f"USER: {YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.user_context}{RESET}")
         i = 0
         for n in range(10):
             messages = [
@@ -108,24 +113,24 @@ class MBPPAgent:
 
             # Generate a solution using the LLM
             llm_response: LLMResult = self.llm.send_request(messages, 2000)
-            print(f"\nLLM Result: {llm_response}")
+            # print(f"\nLLM Result: {llm_response}")
             code = self.extract_code(llm_response.content)
-            print(f"\nCode Extracted: {code}")
+            # print(f"\nCode Extracted: {code}")
             result: SandboxResult = self.sanbox.run(code)
-            print(f"\nSandbox Result{result}")
+            # print(f"\nSandbox Result{result}")
             self.update_steps(code, llm_response, result)
             self._update_user_context(code, result)
             if result.final_answer:
                 i = n
                 break
 
-        print(f"{GREEN} {self.steps}{RESET}")
+        # print(f"{GREEN} {self.steps}{RESET}")
 
         solution = SolutionOutput(
             task_id=str(task.task_id),
             benchmark="mbpp",
             success=True,
-            solution=result.stdout,
+            solution=result.stdout.strip(),
             system_prompt=SYSTEM_PROMPT_MBPP,
             iterations=i,
             total_requests=i,
