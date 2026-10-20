@@ -1,67 +1,31 @@
-from sandbox.config import SandboxConfig
-from typing import Any, BinaryIO, Callable, Mapping, Sequence
-import builtins
-import io
-from types import FrameType, ModuleType
+from typing import Any, Callable, BinaryIO
+from types import FrameType
 import tempfile
 import time
 import resource
 import signal
-from pathlib import Path
-import ast
-import os
-import sys
+import builtins
 from multiprocessing.connection import Connection, wait
 from multiprocessing import Process, Pipe
 import json
 from sandbox.mcp_client import MCPClient
 
-from sandbox.config import SandboxConfig, SandboxResult, SandboxError
+from sandbox.config import SandboxConfig
 from contextlib import redirect_stdout, redirect_stderr
 
-
-class BoundedTextCapture(io.TextIOBase):
-    """Capture a bounded UTF-8 prefix of a text stream."""
-    def __init__(self, file: BinaryIO, limit: int) -> None:
-        """Store the output file and byte limit."""
-        self._file = file
-        self._capacity = limit + 1  # One extra byte marks truncated output.
-        self._written = 0
-
-    def writable(self) -> bool:
-        """Return True because this stream accepts writes."""
-        return True
-
-    def write(self, text: str) -> int:
-        """Capture available bytes and return the input character count."""
-        remaining = self._capacity - self._written
-
-        if remaining > 0:
-            data = text[:remaining].encode(
-                "utf-8", errors="backslashreplace"
-            )[:remaining]
-
-            written = self._file.write(data)
-            self._written += written
-
-        return len(text)
-
-    def flush(self) -> None:
-        """Flush buffered output to the backing file."""
-        self._file.flush()
-
-    def close(self) -> None:
-        """Flush the stream and close its backing file."""
-        if not self.closed:
-            try:
-                super().close()
-            finally:
-                self._file.close()
-
-
-class MCPToolError(RuntimeError):
-    """An MCP tool call failed."""
-
+from sandbox.security import (
+    install_filesystem_guard,
+    install_network_guard,
+    install_process_guard,
+    validate_code,
+    make_safe_import,
+)
+from sandbox.output import (
+    BoundedTextCapture,
+    SandboxError,
+    SandboxResult,
+    MCPToolError,
+)
 
 class Sandbox:
     """Execute restricted Python and manage its MCP connection."""
@@ -141,7 +105,6 @@ class Sandbox:
             self.mcp_client = None
             self.tools = None
             self.started = False
-   
 
     def _child_entry(
         self,
@@ -419,7 +382,6 @@ class Sandbox:
             finally:
                 stdout_file.close()
                 stderr_file.close()
-        
 
     def _make_callable(
         self,
@@ -471,6 +433,7 @@ class Sandbox:
         tools: dict[str, object] = {}
         for tool in self.tools:
             tools[tool["name"]] = self._make_callable(tool["name"])
+
         for operation in ( "list_resources",  "read_resource", "list_prompts",
                             "get_prompt",):
         
@@ -480,207 +443,6 @@ class Sandbox:
             )
         return tools
 
-    def _make_safe_import(self) -> Callable[..., ModuleType]:
-        """Return an import function that enforces the allowlist."""
-        allowed_imports = self.config.authorized_imports
-
-        def is_allowed(name: str) -> bool:
-            """Return whether a module matches an exact or wildcard rule."""
-            return name in allowed_imports or any(
-                name == pattern[:-2]
-                or name.startswith(pattern[:-2] + ".")
-                for pattern in allowed_imports
-                if pattern.endswith(".*")
-            )
-
-        def safe_import(
-            name: str,
-            globals: dict[str, Any] | None = None,
-            locals: Mapping[str, Any] | None = None,
-            fromlist: Sequence[str] = (),
-            level: int = 0,
-        ) -> ModuleType:
-            """Return an allowed module with restricted helpers filtered out."""
-            if level != 0:
-                raise ImportError(
-                    "Relative imports are not supported in the sandbox."
-                )
-
-            if not is_allowed(name):
-                raise ImportError(
-                    f"Import of '{name}' is not allowed in the sandbox."
-                )
-
-            for imported_name in fromlist or ():
-                if imported_name.startswith("_"):
-                    raise PermissionError(
-                        "Importing private names is blocked in the sandbox."
-                    )
-
-            module = builtins.__import__(
-                name, globals, locals, fromlist, level
-            )
-
-            restricted_names = {
-                "operator": {"attrgetter", "methodcaller"},
-                "string": {"Formatter"},
-            }
-
-            if module.__name__ in restricted_names:
-                restricted = ModuleType(module.__name__)
-                blocked = restricted_names[module.__name__]
-
-                for attribute, value in vars(module).items():
-                    if attribute.startswith("_") or attribute in blocked:
-                        continue
-
-                    setattr(restricted, attribute, value)
-
-                module = restricted 
-            # Check module objects exposed by a from-import.
-            names = fromlist or ()
-
-            if "*" in names:
-                names = getattr(
-                    module,
-                    "__all__",
-                    [key for key in vars(module) if not key.startswith("_")],
-                )
-
-            for item in names:
-                value = getattr(module, item, None)
-
-                if isinstance(value, ModuleType):
-                    if not is_allowed(value.__name__):
-                        raise ImportError(
-                            f"Import of '{value.__name__}' "
-                            "is not allowed in the sandbox."
-                        )
-
-            return module
-
-        return safe_import
-
-
-
-    def _validate_code(self, code: str) -> None:
-        """Reject direct access to private names and frame internals."""
-        tree = ast.parse(code)
-
-        blocked_attributes = {
-            "gi_frame", "cr_frame", "ag_frame",
-            "f_globals", "f_locals", "f_builtins", "f_back",
-            "tb_frame", "tb_next",
-        }
-
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Attribute):
-                if (
-                    node.attr.startswith("_")
-                    or node.attr in blocked_attributes
-                ):
-                    raise PermissionError(
-                        f"Access to attribute '{node.attr}' is blocked."
-                    )
-
-            if isinstance(node, ast.Name):
-                if node.id.startswith("__"):
-                    raise PermissionError(
-                        f"Access to name '{node.id}' is blocked."
-                    )
-
-    def _install_filesystem_guard(self) -> None:
-        """Install a child audit hook for supported filesystem operations."""
-        def audit(event: str, args: tuple[Any, ...]) -> None:
-
-            """Reject filesystem events that violate the path policy."""
-            if event not in {
-                "open", "os.listdir", "os.scandir",
-                "os.remove", "os.rmdir", "os.mkdir",
-                "os.rename", "os.link", "os.symlink",
-                "os.chmod", "os.chown", "os.utime", "os.truncate",
-            }:
-                return
-            
-            if event in {"os.chmod", "os.chown", "os.utime", "os.truncate"}:
-                raise PermissionError(
-                    "Changing file metadata or truncating files is not supported "
-                    "in the sandbox. Use MCP tools."
-                )
-
-            if event in {"os.rename", "os.link", "os.symlink"}:
-                raise PermissionError(
-                    "Renaming and creating links are not supported "
-                    "in the sandbox. Use MCP tools."
-                ) 
-
-            if event == "os.mkdir":
-                # mkdir reports (path, mode, dir_fd); deletion uses (path, dir_fd).
-                if args[2] not in (None, -1):
-                    raise PermissionError(
-                        "Directory creation using a directory descriptor is blocked."
-                    )
-            if event in {"os.remove", "os.rmdir"}:
-                if args[1] not in (None, -1):
-                    raise PermissionError(
-                        "Deletion using a directory descriptor is blocked."
-                    ) 
-
-            path = args[0]
-
-            # Listing without a path means the current directory.
-            if path is None:
-                path = os.getcwd()
-
-            if isinstance(path, int):
-                raise PermissionError(
-                    "Opening existing file descriptors is blocked."
-                )
-
-            if not self._is_allowed_path(os.fsdecode(path)):
-                raise PermissionError(
-                    "File access outside allowed_directories is blocked."
-                )
-
-        sys.addaudithook(audit)
-    
-    def _install_process_guard(self) -> None:
-        """Install a child audit hook that blocks process creation."""
-        def audit(event: str, args: tuple[Any, ...]) -> None:
-            """Reject audited commands, forks, and subprocess launches."""
-            if event in {
-                "os.system",
-                "os.exec",
-                "os.spawn",
-                "os.posix_spawn",
-                "os.fork",
-                "os.forkpty",
-                "subprocess.Popen",
-            }:
-                raise PermissionError(
-                    "Starting external processes is blocked in the sandbox."
-                )
-
-        sys.addaudithook(audit)
-    
-    def _install_network_guard(self) -> None:
-        """Install a child audit hook that blocks socket events."""
-        def audit(event: str, args: tuple[Any, ...]) -> None:
-            """Reject socket operations in generated code."""
-            if event.startswith("socket."):
-                raise PermissionError(
-                    "Network access is blocked in the sandbox."
-                )
-        return sys.addaudithook(audit)
-
-    def _is_allowed_path(self, path: str) -> bool:
-        """Return whether the resolved path is inside an allowed directory."""
-        resolved = Path(path).resolve()
-
-        return any(
-            resolved.is_relative_to(Path(directory).resolve())
-            for directory in self.config.allowed_directories
-        )
 
     def _execute(self, code: str) -> SandboxResult:
         """Execute restricted Python and return a structured SandboxResult."""
@@ -704,7 +466,7 @@ class Sandbox:
             if name not in BLOCKED
         }
         # Route Python import statements through the allowlist.
-        safe_builtins["__import__"] = self._make_safe_import()
+        safe_builtins["__import__"] = make_safe_import(self.config.authorized_imports)
         
         # Ordinary except Exception blocks must not swallow submission.
         completion_signal = type(
@@ -761,10 +523,10 @@ class Sandbox:
 
         try:
             with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
-                self._install_filesystem_guard()
-                self._install_network_guard()
-                self._install_process_guard()
-                self._validate_code(code) 
+                install_filesystem_guard(self.config.allowed_directories)
+                install_network_guard()
+                install_process_guard()
+                validate_code(code) 
                 exec(code, safe_globals)
 
         except completion_signal as e:
