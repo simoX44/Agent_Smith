@@ -732,11 +732,12 @@ class Sandbox:
             "    if not _answer_state['submitted']:\n"
             "        _answer_state['answer'] = solution\n"
             "        _answer_state['submitted'] = True\n"
+            "    print(solution)\n"
             "    raise _FinalAnswerException(solution)\n",
             answer_globals,
         )
 
-        safe_globals["final_answer"] = answer_globals["final_answer"]        
+        safe_globals["final_answer"] = answer_globals["final_answer"]
 
         if self.tools is not None:
             safe_globals.update(self._get_tools()) 

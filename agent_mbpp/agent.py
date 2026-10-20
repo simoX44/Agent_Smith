@@ -125,7 +125,7 @@ class MBPPAgent:
             task_id=str(task.task_id),
             benchmark="mbpp",
             success=True,
-            solution=code,
+            solution=result.stdout,
             system_prompt=SYSTEM_PROMPT_MBPP,
             iterations=i,
             total_requests=i,
