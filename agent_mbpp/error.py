@@ -22,6 +22,11 @@ class ParsingError(AgentError):
     def __init__(self, message: str):
         super().__init__(f"ParsingError: {message}")
 
+class SandboxError(AgentError):
+
+    def __init__(self, message: str):
+            super().__init__(f"SandboxError: {message}")
+
 
 def handle_openai_errors(func: Callable) -> Callable:
     """Decorator to handle OpenAI errors and raise LLMError."""
