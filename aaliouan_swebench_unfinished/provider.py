@@ -47,13 +47,15 @@ class OpenAiCompatibleProvider:
 					request_time_ms=end - start
 				)
 
-			except RateLimitError:
+			except RateLimitError as e:
 				print(f"Reached API key limit, switching to next "
 		              "available key")
+				print(e)
 				self.update_client()
 			except APIStatusError as e:
 				print(f"API key problem error, switching to next "
 		              "available key")
+				print(e)
 				self.update_client()
 
 	def update_client(self) -> None:
