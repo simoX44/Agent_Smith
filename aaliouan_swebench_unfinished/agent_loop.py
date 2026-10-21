@@ -197,7 +197,7 @@ class SWEBenchAgentLoop:
 			task_id=task.instance_id,
 			benchmark="swebench",
 			success=self.data.finished_task,
-			solution=self.sandbox.run("get_patch()").stdout,    # will be changed, just test for now
+			solution=observation.stdout,    # will be changed, just test for now
 			system_prompt=self.context[0]["content"],
 			iterations=1,
 			total_requests=self.data.total_requests,

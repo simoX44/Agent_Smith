@@ -636,6 +636,7 @@ class Sandbox:
             "    if not _answer_state['submitted']:\n"
             "        _answer_state['answer'] = solution\n"
             "        _answer_state['submitted'] = True\n"
+            "    print(solution)\n"
             "    raise _FinalAnswerException(solution)\n",
             answer_globals,
         )
@@ -741,7 +742,7 @@ class Sandbox:
             "When output is truncated, only its beginning is shown.",
             "",
             "Submission:",
-            "Call final_answer(solution_string) to submit your answer.",
+            "Call final_answer(solution='your answer here') to submit your answer.",
             "For MBPP, submit the solution's Python source code.",
             "For SWE-bench, submit the git patch.",
             "final_answer is provided by Sandbox, not by the MCP server.",
