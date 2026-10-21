@@ -1,8 +1,15 @@
 import json
 import re
+from dataclasses import dataclass
 
 
-def extract_code(text: str) -> dict[str: str]:
+@dataclass
+class ExtractorOutput:
+    result: str
+    error: str
+
+
+def extract_code(text: str) -> ExtractorOutput:
     """Call the proper function to extract code/tool_calls from text"""
 
     if "</tool_call>" in text:
@@ -14,8 +21,8 @@ def extract_code(text: str) -> dict[str: str]:
     else:
         extracted = extract_python(text)
 
-    if extracted["error"]:
-        extracted["error"] += ("\ntool calling format handled:\n"
+    if extracted.error:
+        extracted.error += ("\ntool calling format handled:\n"
                                "1. python code blocks\n"
                                "2. Json/Hermes\n"
                                "3. XML\n"
@@ -53,9 +60,8 @@ def extract_hermes(text: str) -> dict[str, str]:
                       'expected: <tool_call> {"name": "tool_name", "arguments": '
                       '{"arg": value, "arg2": value}} </tool_call>\n'
                       )
-
-    return {"result": '\n'.join(result),
-            "error": '\n'.join(error)}
+    return ExtractorOutput(result='\n'.join(result),
+                           error='\n'.join(error))
 
 
 def extract_python(text: str) -> str:
@@ -72,8 +78,8 @@ def extract_python(text: str) -> str:
                  '#some code\n'
                  '"""')
 
-    return {"result": '\n'.join(matches),
-            "error": error}
+    return ExtractorOutput(result='\n'.join(matches),
+                           error=error)
 
 
 def extract_xml(text: str) -> str:
@@ -108,9 +114,8 @@ def extract_xml(text: str) -> str:
                       '<parameter name="arg2">value</parameter>'
                       '</invoke>'
                       )
-
-    return {"result": '\n'.join(result),
-            "error": '\n'.join(error)}
+    return ExtractorOutput(result='\n'.join(result),
+                           error='\n'.join(error))
 
 
 def extract_react(text: str):
@@ -143,9 +148,8 @@ def extract_react(text: str):
                       'expected ReAct:\nAction: tool_name\n'
                       'Action Input: {"arg1": value, "arg2": value}'
                       )
-
-    return {"result": '\n'.join(result),
-            "error": '\n'.join(error)}
+    return ExtractorOutput(result='\n'.join(result),
+                           error='\n'.join(error))
 
 
 ################ Hermes test #####################
