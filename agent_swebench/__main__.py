@@ -1,18 +1,16 @@
-from .parsing import parse_agent_args, parse_task_file
-from .swebench_input import Args
-from .docker_manager import DockerManager
-from .agent_loop import SWEBenchAgentLoop
+from agent import Args, DockerManager, parse_agent_args, parse_task_file
+from .swe_agent_loop import SWEBenchAgentLoop
 import dotenv
 
 
 def start():
-	args: Args = parse_agent_args(program_name="aaliouan_swebench_unfinished")
+	args: Args = parse_agent_args(program_name="agent_swebench")
 	task = parse_task_file(args.task_file)
 
 	# pull the image now, so it won't take long to run the container later
 	DockerManager.pull_image(task.docker_image)
 
-	env_loaded = dotenv.load_dotenv("aaliouan_swebench_unfinished/.env")
+	env_loaded = dotenv.load_dotenv(".env")
 	if not env_loaded:
 		raise FileNotFoundError("Error: No .env file found")
 
