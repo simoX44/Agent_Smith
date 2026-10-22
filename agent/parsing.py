@@ -1,4 +1,4 @@
-from .swebench_input import SWEBenchTaskInput, Args
+from .models import SWEBenchTaskInput, Args
 from pathlib import Path
 import argparse
 import json
@@ -26,7 +26,7 @@ def parse_agent_args(program_name: str) -> Args:
 	parser.add_argument("--output", required=True ,type=Path)
 	parser.add_argument("--model-name", required=True, type=str)
 	parser.add_argument("--provider-url", required=True, type=str)
-	parser.add_argument("--mcp-server", default="swebench_server.py", type=Path)
+	parser.add_argument("--mcp-server", default="mcp_tools_swebench.py", type=Path)
 
 	args = parser.parse_args()
 
@@ -89,7 +89,7 @@ def get_api_key(url: str) -> list[str]:
 
 	provider_name = get_provider_name(url).upper()
 
-	keys = os.getenv(f"{provider_name}_API_KEY")
+	keys = os.getenv(f"API_KEY_{provider_name}")
 	if keys:
 		parsed_keys = keys.split(", ")
 		if not parsed_keys:

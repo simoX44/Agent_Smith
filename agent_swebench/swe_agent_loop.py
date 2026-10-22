@@ -1,12 +1,10 @@
-from .provider import get_provider, ProviderOutput
-from .swebench_input import SWEBenchTaskInput
-from .extractor import extract_code, ExtractorOutput
+from agent import (SWEBenchTaskInput,
+				   extract_code, parse_task_file,
+				   StepMetrics, SolutionOutput, ExtractorOutput,
+				   get_provider, ProviderOutput)
+
 from sandbox.sandbox import Sandbox
 from sandbox.config import SandboxConfig, SandboxResult
-from .parsing import parse_task_file
-
-from .step_metric import StepMetrics
-from .solution_output import SolutionOutput
 
 from dataclasses import dataclass
 import time
@@ -82,7 +80,7 @@ class SWEBenchAgentLoop:
 
 	def _init_sandbox(self, task_file: str) -> None:
 		self.sandbox = Sandbox(config=SandboxConfig(),
-				 mcp_stdio="uv run python -m aaliouan_swebench_unfinished.swebench_server "
+				 mcp_stdio="uv run python -m mcp_tools_swebench "
 				 		   f"--transport stdio --task-file {task_file}")
 		self.sandbox.start()
 
