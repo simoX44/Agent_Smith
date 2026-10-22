@@ -1,8 +1,8 @@
 {
 	"instance_id": "1",
-	"problem_statement": "List me the directories that are present in the '/testbed'",
+	"problem_statement": "Make a python file inside /testbed named calcul.py which print something when runned",
 	"docker_image": "swebench/sweb.eval.x86_64.sympy_1776_sympy-23534:latest",
-	"eval_script": "ls /testbed",
-	"hints_text": "try using a tool.",
+	"eval_script": "python /testbed/calcul.py",
+	"hints_text": "try using a tool",
 	"repo": "/testbed"
 }

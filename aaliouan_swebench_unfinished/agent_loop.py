@@ -25,7 +25,6 @@ class bcolors:
     UNDERLINE = '\033[4m'
 
 
-
 SYSTEM_INSTRUCTIONS = """
 ## How you work
 You work in steps. In each step you must write:
@@ -45,7 +44,7 @@ WORKFLOW = """
 2. Understand: read the relevant code with read_file before you change anything.
 3. Reproduce: if possible, confirm the bug with run_command or run_tests.
 4. Fix: make the smallest change that solves the issue, with edit_file.
-5. Verify: run the relevant tests with run_tests. If they fail, read the error and keep iterating.
+5. Verify: run the relevant tests with run_tests tool. If they fail, read the error and keep iterating.
 6. Finish: call final_answer("<one-sentence summary of the fix>").
 
 ## Rules
@@ -199,7 +198,7 @@ class SWEBenchAgentLoop:
 			success=self.data.finished_task,
 			solution=observation.stdout,    # will be changed, just test for now
 			system_prompt=self.context[0]["content"],
-			iterations=1,
+			iterations=i,
 			total_requests=self.data.total_requests,
 			total_input_tokens=self.data.total_input_tokens,
 			total_output_tokens=self.data.total_output_tokens,
