@@ -26,6 +26,7 @@ def parse_agent_args(program_name: str) -> Args:
 	parser.add_argument("--output", required=True ,type=Path)
 	parser.add_argument("--model-name", required=True, type=str)
 	parser.add_argument("--provider-url", required=True, type=str)
+	parser.add_argument("--mcp-server", default="swebench_server.py", type=Path)
 
 	args = parser.parse_args()
 

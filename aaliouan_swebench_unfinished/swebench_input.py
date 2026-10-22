@@ -30,10 +30,11 @@ class SWEBenchTaskInput(BaseModel):
 	# 	return self
 
 
-# Inspired by oel--mou ('v' )
 class Args(BaseModel):
 	task_file: Path = Field(..., description="path to the json task input")
 	output: Path = Field(..., description="output path")
 	model_name: str = Field(..., description="name of the model that should"
 						                     "be used. It must be free!")
 	provider_url: str = Field(..., description="LLM API provider url")
+	mcp_server: str = Field(..., description="mcp server that the agent "
+						                     "will pass to sandbox")
