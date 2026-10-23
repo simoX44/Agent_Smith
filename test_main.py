@@ -9,8 +9,8 @@ def main() -> None:
 
     sandbox = Sandbox(
         SandboxConfig(),
-        #mcp_server="uv run mcp_tools_mbpp.py task.json"
-        mcp_server="http://127.0.0.1:8765/mcp",
+        mcp_server="",
+        #mcp_server="http://127.0.0.1:8765/mcp",
     )
 
     try:
