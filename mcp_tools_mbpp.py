@@ -1,12 +1,26 @@
 from fastmcp import FastMCP
-from typing import Dict, Any, List
-from aaliouan_swebench_unfinished.docker_manager import DockerManager
+from typing import Dict, Any
+from agent.docker_manager import DockerManager
 from agent_mbpp.models import MBPPTaskInput
-import argparse
+from agent_mbpp.error import AgentError
 import asyncio
 import sys
+from agent_mbpp.parsing import get_server_args, ServerArgs, load_task
 
 mcp = FastMCP("Agent Smith: MBPP Tools")
+
+
+code = """
+def test_duplicate(arraynums):
+    seen = set()
+    for n in arraynums:
+        if n in seen:
+            return True
+        seen.add(n)
+    return False
+
+print(test_duplicate([1, 2, 2]))
+"""
 
 
 class MBPPTools:
@@ -14,13 +28,14 @@ class MBPPTools:
         self.task = task
 
     def run_tests(self, code: str) -> Dict[str, Any]:
-        container = DockerManager("python:3.11-slim", "/")
+        container = DockerManager("python:3.11-slim", "/", name="mbpp_tools_container")
         tests = self.task.test_list
         lst = []
         for test in tests:
-            res = container.exec_command(['python', '-c', f'{code} {test}'])
+            res = container.exec_command(['python', '-c', f'{code} \n{test}'])
             print(res, file=sys.stderr)
             lst.append(res)
+        container.container.stop()
         return lst
 
     def hello_world(self) -> str:
@@ -28,27 +43,28 @@ class MBPPTools:
         return "Hello, World!"
 
 
-
 def main():
-    parser = argparse.ArgumentParser(description="MBPP MCP server")
-    parser.add_argument("task_file")
-    parser.add_argument("--transport", choices=("stdio", "http"), default="stdio")
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8765)
-    args = parser.parse_args()
+    args: ServerArgs = get_server_args()
 
-    if args.transport == "http":
-        # IN FastMCP HTTP == STREAMABLE-HTTP
-        mcp.run(transport="http",
-                host=args.host,
-                port=args.port,
-                show_banner=False)
-    else:
-        mcp.run(show_banner=False)
+    task = load_task(args.task_file)
+    print(f"Loaded task: {task.model_dump_json(indent=2)}", file=sys.stderr)
+    tools = MBPPTools(task)
+    tools.run_tests(code)  # Example code to run tests
+
+    # if args.transport == "http":
+    #     # IN FastMCP HTTP == STREAMABLE-HTTP
+    #     mcp.run(transport="http",
+    #             host=args.host,
+    #             port=args.port,
+    #             show_banner=False)
+    # else:
+    #     mcp.run(show_banner=False)
 
 
 if __name__ == "__main__":
     try:
         main()
+    except AgentError as e:
+        print(f"AgentError: {e}", file=sys.stderr)
     except asyncio.exceptions.CancelledError:
         pass
