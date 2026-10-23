@@ -22,10 +22,12 @@ class ParsingError(AgentError):
     def __init__(self, message: str):
         super().__init__(f"ParsingError: {message}")
 
+
 class SandboxError(AgentError):
+    """Base class for sandbox-related errors."""
 
     def __init__(self, message: str):
-            super().__init__(f"SandboxError: {message}")
+        super().__init__(f"SandboxError: {message}")
 
 
 def handle_openai_errors(func: Callable) -> Callable:

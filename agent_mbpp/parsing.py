@@ -1,6 +1,8 @@
 import argparse
 import json
 import os
+import sys
+import ipaddress
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 from typing import List
@@ -19,26 +21,50 @@ class Args(BaseModel):
     def validate_args(self) -> Self:
         # Validate that all arguments are provided and non-empty,
         # and that the task file is a valid JSON.
-        if self.task_file.strip() == "":
-            raise ParsingError("Task file path cannot be empty.")
-        if self.output.strip() == "":
-            raise ParsingError("output file path cannot be empty.")
-        if self.model_name.strip() == "":
-            raise ParsingError("model name cannot be empty.")
-        if self.provider_url.strip() == "":
-            raise ParsingError("provider URL cannot be empty.")
+        is_empty(self.task_file, "Task file path cannot be empty.")
+        is_empty(self.output, "Output file path cannot be empty.")
+        is_empty(self.model_name, "Model name cannot be empty.")
+        is_empty(self.provider_url, "Provider URL cannot be empty.")
+        load_task(self.task_file)  # Validate task file JSON
+        return self
+
+
+class ServerArgs(BaseModel):
+    task_file: str = Field(..., description="Path to task.json")
+    transport: str = Field(..., description="Path to write solution.json")
+    host: str = Field(..., description="Host of the MCP Server")
+    port: int = Field(..., description="Port of the MCP Server")
+
+    @model_validator(mode="after")
+    def validate(self) -> Self:
+        is_empty(self.task_file, "Task file path cannot be empty.")
+        is_empty(self.transport, "Transport cannot be empty.")
+        is_empty(self.host, "Host cannot be empty.")
+
+        # 1. Validate IP address safely
         try:
-            with open(self.task_file, "r") as f:
-                json.load(f)
-            if not self.output.endswith(".json"):
-                raise ParsingError(f"Output file '{self.task_file}' is not a JSON.")
-            if self.provider_url.strip() == "":
-                raise ParsingError("Provider URL cannot be empty.")
-            return self
-        except FileNotFoundError:
-            raise ParsingError(f"Task file '{self.task_file}' not found.")
-        except json.JSONDecodeError:
-            raise ParsingError(f"Task file '{self.task_file}' is not a valid JSON.")
+            ip = ipaddress.ip_address(self.host)
+        except ValueError:
+            raise ParsingError(
+                f"host '{self.host}' is not a valid IP address.")
+
+        if ip.version != 4:
+            raise ParsingError(f"host '{self.host}' is not a valid IPv4 address.")
+
+        # 2. Validate Port
+        if not (0 <= self.port <= 65535):
+            raise ParsingError("Port must be between 0 and 65535.")
+
+        # 3. Validate Transport (Fixed typo: self.trasport -> self.transport)
+        if self.transport not in {"stdio", "http"}:
+            raise ParsingError(
+                f"transport need to be 'http' or 'stdio'! Received '{self.transport}'"
+            )
+
+        # 4. Validate JSON file separately so JSON errors don't get mislabelled
+        load_task(self.task_file)
+
+        return self
 
 
 def get_args() -> Args:
@@ -47,17 +73,13 @@ def get_args() -> Args:
     def _build_parser() -> argparse.ArgumentParser:
         """Builds the argument parser for command-line arguments."""
         parser = argparse.ArgumentParser(description="MBPP solving agent")
-        parser.add_argument("--task-file",
-                            required=True,
+        parser.add_argument("--task-file", required=True,
                             help="Path to task.json")
-        parser.add_argument("--output",
-                            required=True,
+        parser.add_argument("--output", required=True,
                             help="Path to write solution.json")
-        parser.add_argument("--model-name",
-                            required=True,
+        parser.add_argument("--model-name", required=True,
                             help="Model identifier, e.g. 'qwen/qwen3-235b'")
-        parser.add_argument("--provider-url",
-                            required=True,
+        parser.add_argument("--provider-url", required=True,
                             help="Base URL of the LLM API")
         connection = parser.add_mutually_exclusive_group()
         connection.add_argument("--mcp-stdio")
@@ -67,7 +89,29 @@ def get_args() -> Args:
 
     parser = _build_parser()
     args = parser.parse_args()
-    return Args(**vars(args))
+    result = Args(**vars(args))
+    print(f"Agent args: {result}", file=sys.stderr)
+    return result
+
+
+def get_server_args() -> ServerArgs:
+    """Parse the server CLI arguments"""
+
+    parser = argparse.ArgumentParser(description="MBPP MCP server")
+
+    parser.add_argument("--task-file", required=True,
+                        help="Path to task.json")
+    parser.add_argument("--transport", default="stdio",
+                        help="Transport method for the server (stdio or http)")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="Host of the MCP Server")
+    parser.add_argument("--port", default="8000",
+                        help="Port of the MCP Server")
+
+    args = parser.parse_args()
+    result = ServerArgs(**vars(args))
+    print(f"MCP Server args: {result}", file=sys.stderr)
+    return result
 
 
 def get_supported_providers() -> dict:
@@ -105,6 +149,16 @@ def get_api_keys(provider_url: str) -> List[str]:
             f" variable '{env_var_name}'."
         )
     return lst
+
+
+def is_empty(string: str, error_message: str) -> None:
+    """Check if a string is empty and raise ParsingError if it is."""
+    if not isinstance(string, str):
+        raise ParsingError("Provided value is not a string.")
+    if string is None or not string.strip():
+        raise ParsingError(error_message)
+    if not string.strip():
+        raise ParsingError(error_message)
 
 
 def load_task(task_file: str) -> MBPPTaskInput:
