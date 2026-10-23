@@ -42,8 +42,11 @@ class Sandbox:
                 "Use either mcp_stdio or mcp_server, not both."
             )
 
-        if max_output_bytes <= 0:
-            raise ValueError("max_output_bytes must be Positive. and > 0")
+        if (not isinstance(max_output_bytes, int)
+            or max_output_bytes <= 0
+            or isinstance(max_output_bytes, bool)
+        ):
+            raise ValueError("max_output_bytes Must be Positive. and > 0")
         self.max_output_bytes = max_output_bytes
 
         self.config = config
@@ -63,6 +66,7 @@ class Sandbox:
         target = self.mcp_stdio or self.mcp_server
 
         if target is None:
+            #if no mcp target is provided,we just start the sandbox without MCP
             self.started = True
             return
 
