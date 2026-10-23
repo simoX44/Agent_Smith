@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List, Literal 
+from typing import List
 
 
 class SandboxConfig(BaseModel):
@@ -20,31 +20,3 @@ class SandboxConfig(BaseModel):
     max_memory_mb: int = 512
 
 
-class SandboxError(BaseModel):
-    """Describe an execution failure and its optional MCP operation."""
-    kind: Literal[
-        "syntax", "runtime", "security", "mcp", "infrastructure"
-    ]
-    type: str
-    message: str
-    tool_name: str | None = None
-
-
-class SandboxResult(BaseModel):
-    """Hold execution status, captured streams, errors, and a final answer."""
-    status: Literal[
-        "ok",
-        "final_answer",
-        "error",
-        "timeout",
-        "memory_limit",
-        "child_crash",
-    ]
-
-    stdout: str = ""
-    stderr: str = ""
-    final_answer: str | None = None
-    error: SandboxError | None = None
-    output_partial: bool = False
-
-    truncated_streams: list[str] = Field(default_factory=list)
