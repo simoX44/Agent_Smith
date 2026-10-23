@@ -41,7 +41,7 @@ def run_test(
                 f"Tests timed out after {timeout_seconds} seconds."
             )
         except OSError as e:
-            return error(
+            return error(code
                 f"Could not start test worker: {type(e).__name__}: {e}"
             )
 

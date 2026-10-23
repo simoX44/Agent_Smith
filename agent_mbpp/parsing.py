@@ -47,18 +47,22 @@ def get_args() -> Args:
     def _build_parser() -> argparse.ArgumentParser:
         """Builds the argument parser for command-line arguments."""
         parser = argparse.ArgumentParser(description="MBPP solving agent")
-        parser.add_argument("--task-file", required=True, help="Path to task.json")
-        parser.add_argument(
-            "--output", required=True, help="Path to write solution.json"
-        )
-        parser.add_argument(
-            "--model-name",
-            required=True,
-            help="Model identifier, e.g. 'qwen/qwen3-235b'",
-        )
-        parser.add_argument(
-            "--provider-url", required=True, help="Base URL of the LLM API"
-        )
+        parser.add_argument("--task-file",
+                            required=True,
+                            help="Path to task.json")
+        parser.add_argument("--output",
+                            required=True,
+                            help="Path to write solution.json")
+        parser.add_argument("--model-name",
+                            required=True,
+                            help="Model identifier, e.g. 'qwen/qwen3-235b'")
+        parser.add_argument("--provider-url",
+                            required=True,
+                            help="Base URL of the LLM API")
+        connection = parser.add_mutually_exclusive_group()
+        connection.add_argument("--mcp-stdio")
+        connection.add_argument("--mcp-server")
+
         return parser
 
     parser = _build_parser()

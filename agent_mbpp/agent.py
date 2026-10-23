@@ -2,11 +2,11 @@ import re
 import json
 from agent_mbpp.llm import LLM, LLMResult
 from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
-from agent_mbpp.parsing import load_task
+from agent_mbpp.parsing import load_task, Args
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
 from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP
 from agent_mbpp.error import SandboxError
-from typing import List
+from typing import List, Optional
 
 
 # ANSI Color Codes
@@ -21,7 +21,8 @@ class MBPPAgent:
     def __init__(self,
                  model_name: str,
                  provider_url: str,
-                 api_keys: dict):
+                 api_keys: dict,
+                 args: Optional[Args] = None):
         self.llm: LLM = LLM(model_name=model_name,
                             provider_url=provider_url,
                             api_keys=api_keys)
