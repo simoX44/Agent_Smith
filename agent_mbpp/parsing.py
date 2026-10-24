@@ -16,6 +16,13 @@ class Args(BaseModel):
     output: str = Field(..., description="Path to write solution.json")
     model_name: str = Field(..., description="Model identifier")
     provider_url: str = Field(..., description="Base URL of the LLM API")
+    mcp_stdio: str | None = Field(None, description="Path to mcp_tools_mbpp.py for stdio transport")
+    mcp_server: str | None = Field(None, description="Path to mcp_tools_mbpp.py for server transport")
+
+    @model_validator(mode="before")
+    def validate_before(self) -> Self:
+        print(self, file=sys.stderr)
+        return self
 
     @model_validator(mode="after")
     def validate_args(self) -> Self:
@@ -26,6 +33,11 @@ class Args(BaseModel):
         is_empty(self.model_name, "Model name cannot be empty.")
         is_empty(self.provider_url, "Provider URL cannot be empty.")
         load_task(self.task_file)  # Validate task file JSON
+        if self.mcp_stdio and self.mcp_server:
+            raise ParsingError("Only one of mcp_stdio or mcp_server should be provided.")
+        if not self.mcp_stdio and not self.mcp_server:
+            # If neither is provided, default to stdio transport
+            self.mcp_stdio = f"python mcp_tools_mbpp.py --task-file {self.task_file}"
         return self
 
 

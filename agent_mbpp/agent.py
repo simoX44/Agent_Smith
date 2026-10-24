@@ -26,17 +26,20 @@ class MBPPAgent:
         self.llm: LLM = LLM(model_name=model_name,
                             provider_url=provider_url,
                             api_keys=api_keys)
-        self.sanbox = self._init_sandbox()
         self.user_context: str = ""
         self.step_counter: int = 0
         self.steps: List[StepMetrics] = []
+        self.args: Args = args
+        self.sanbox = self._init_sandbox()
 
     def _init_sandbox(self) -> Sandbox:
         # try:
+        print(f"{BLUE}Initializing Sandbox...{RESET}")
         conf = SandboxConfig()
         sandbox = Sandbox(
             config=conf,
-            mcp_stdio=f"python3 mcp_tools_mbpp.py cache/mbpp_task.json")
+            mcp_stdio=self.args.mcp_stdio if self.args else None,
+            mcp_server=self.args.mcp_server if self.args else None)
         sandbox.start()
         return sandbox
         # except Exception as e:

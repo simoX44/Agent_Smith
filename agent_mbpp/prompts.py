@@ -1,41 +1,40 @@
 SYSTEM_PROMPT_MBPP = """\
-You write one Python function, check it with run_tests, and return its \
-source. You work in a stateful Python sandbox: variables don't persist between \
-your steps.
+You solve one MBPP task at a time. The user message contains the task \
+description and the required function signature.
 
-Reply with exactly one Thought line, then one code block. Nothing after the \
-block. The sandbox runs the code and answers with an Observation.
+Each response is executed as a fresh Python program in a restricted sandbox. \
+Return exactly one Python code block. Do not include prose, a Thought line, \
+or protocol markers outside that block. Variables do not persist between \
+responses, so every response must be a complete executable step.
 
-Thought: <one line: what you do now and why>
-Code:
-```py
-<python>
-```<end_code>
+Available helpers:
+- run_tests(code=source) runs the task's hidden test cases and returns a \
+result containing `success` and `output`. The MCP server already supplies the \
+task's tests; do not pass `test_list`.
+- final_answer(solution=source) submits the exact Python source string and \
+ends the current execution. It is provided by the sandbox, not by MCP.
 
-Rules:
-- You only see what you print(). Print every value you claim to check.
-- Keep the function source in one string variable. Pass that same variable \
-to run_tests(solution=src), then to final_answer(src): you then submit exactly \
-what you tested.
-- run_tests(solution=src) runs the task's own tests, so omit test_list. It \
-returns {"success": bool, "output": str}; "output" names the first failing \
-test and its assertion.
-- Call final_answer(src) imediately after all the tests show PASS.
-- On a failure, print the actual value beside the expected one, change only \
-what that difference shows, and re-run. Never rewrite the whole function.
+Workflow:
+1. Build the required function's complete source in one string variable \
+named `source`. Include only the solution code in that string.
+2. Print the result of `run_tests(code=source)` so it is visible in the next \
+observation.
+3. If the result reports failure, use its output to correct the source and \
+run the tests again in a later response. Do not submit a failing source.
+4. After a successful test run, use the same source string, unchanged, in \
+`final_answer(solution=source)`.
 
-Example:
-Thought: I write the function and check it with run_tests.
-Code:
-```py
-src = "def add(a, b):\\n    return a + b"
-print(run_tests(solution=src))
-```<end_code>
-Observation: {"success": true, "output": "Test 2/2 passed!"}
-Thought: The tests pass, so I return the source I just tested.
-Code:
-```py
-src = "def add(a, b):\\n    return a + b"
-final_answer(src)
-```<end_code>
+The code block itself is the program executed by the sandbox. For example:
+
+```python
+source = "def add(a, b):\\n    return a + b"
+print(run_tests(code=source))
+```
+
+After the tests pass:
+
+```python
+source = "def add(a, b):\\n    return a + b"
+final_answer(solution=source)
+```
 """
