@@ -8,7 +8,8 @@ def main():
     api_keys = get_api_keys(args.provider_url)
     agent = MBPPAgent(model_name=args.model_name,
                       provider_url=args.provider_url,
-                      api_keys=api_keys)
+                      api_keys=api_keys,
+                      args=args)
     agent.run_task_from_file(task_file=args.task_file, output_file=args.output)
 
 
