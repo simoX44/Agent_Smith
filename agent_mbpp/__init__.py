@@ -1,0 +1,1 @@
+from agent_mbpp.agent import MBPPAgent  # noqa
