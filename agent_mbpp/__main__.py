@@ -1,0 +1,22 @@
+from .parsing import Args, get_args, get_api_keys
+from agent_mbpp.error import AgentError
+from agent_mbpp.agent import MBPPAgent
+
+
+def main():
+    args: Args = get_args()
+    api_keys = get_api_keys(args.provider_url)
+    agent = MBPPAgent(model_name=args.model_name,
+                      provider_url=args.provider_url,
+                      api_keys=api_keys,
+                      args=args)
+    agent.run_task_from_file(task_file=args.task_file, output_file=args.output)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AgentError as e:
+        print(e)
+    # except Exception as e:
+    #     print(f"An unexpected error occurred: {e}")

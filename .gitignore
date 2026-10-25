@@ -9,7 +9,7 @@ build/
 .pytest_cache
 
 # Environment
-#.env
+.env
 
 # Evaluation outputs (auto-generated)
 evaluations/

@@ -1,83 +1,96 @@
-import json
-import sys
-from agent.models import MBPPTaskInput
-from tools.run_test import run_test
 from fastmcp import FastMCP
-import argparse
-from typing import Any
+from typing import Dict, Any
+from agent.docker_manager import DockerManager
+from agent_mbpp.models import MBPPTaskInput
+from agent_mbpp.error import AgentError
+import asyncio
+import sys
+import textwrap
+from agent_mbpp.parsing import get_server_args, ServerArgs, load_task
+
+mcp = FastMCP("Agent Smith: MBPP Tools")
 
 
-mcp = FastMCP("Agent-smith")
+class MBPPTools:
+    def __init__(self, task: MBPPTaskInput = None) -> None:
+        self.task = task
+        self.register_tools()
 
-class MBPPTool:
-    """Bind the MBPP test tool to one validated task."""
-    def __init__(self, task_input: MBPPTaskInput) -> None:
-        """Store the task used for candidate evaluation."""
-        self.task_input = task_input
+    def register_tools(self):
 
-    def run_tests(self, solution: str) -> dict[str, Any]:
-        """Return test feedback for the candidate Python source."""
-        return run_test(solution, self.task_input)
+        @mcp.tool()
+        def run_tests(code: str) -> Dict[str, bool | str]:
+            """Run the provided code against the test cases in the task.
+            Args:
+                code (str): The code to be tested.
+            Returns:
+                Dict[str, str]: A dictionary containing the status and output of the test results.
+            """
 
-
-def main() -> None:
-
-    """Load the task and serve MBPP tools, resources, and prompts."""
-    parser = argparse.ArgumentParser(description="MBPP MCP server")
-    parser.add_argument("input_file")
-    parser.add_argument(
-        "--transport",
-        choices=("stdio", "http"),
-        default="stdio",
-    )
-    parser.add_argument("--host", default="0.0.0.0")
-    parser.add_argument("--port", type=int, default=8765)
-
-    args = parser.parse_args()
-    input_file = args.input_file 
-    
+            print(f"\nRunning tests for code:\n{code}", file=sys.stderr)
+            container = DockerManager("python:3.11-slim", "/",
+                                      name="mbpp_tools_container")
+            fixed_code = textwrap.indent(code, "    ")
+            status = True
+            for test in self.task.test_list:
+                block = f"""
     try:
-        with open(input_file, 'r') as f:
-            task = json.load(f)
-
-        task_input = MBPPTaskInput(**task)
-
+        {fixed_code}
+        {test}
+        print("PASS")
     except Exception as e:
-        print(f"Error reading or parsing input file: {e}", file=sys.stderr)
-        sys.exit(1)
-    
-    tool = MBPPTool(task_input) 
+        print("FAIL")
+        raise
+    """
+                # print(f"BLOCK:\n{block}", file=sys.stderr)
+                res = container.exec_command(['python', '-c', block])
+                # print(res, file=sys.stderr)
+                if "FAIL" in res.get("output", ""):
+                    status = False
+                    break
+            container.shutdown_container()
+            if status is True:
+                return {"success": status, "output": "All tests passed."}
+            else:
+                return {"success": status, "output": f"{str(res)}"}
 
-    mcp.add_tool(tool.run_tests)
+    def hello_world(self) -> str:
+        """Return a simple greeting."""
+        return "Hello, World!"
 
-    @mcp.resource("mbpp://task", mime_type="application/json")
-    def task_resource() -> str:
-        """Return the current MBPP task as JSON."""
-        return task_input.model_dump_json()
 
-    @mcp.prompt()
-    def mbpp_guidance(task_description: str) -> str:
-        """Return instructions for solving and submitting an MBPP task."""
-        return (
-            f"Task: {task_description}\n"
-            "Write a Python solution matching the required function signature.\n"
-            "Call run_tests(solution=your_code) and inspect the result.\n"
-            "Revise the solution when tests fail.\n"
-            "Submit the solution source with final_answer(your_code)."
-        )
+def main():
+    args: ServerArgs = get_server_args()
 
-    if args.transport == "stdio":
-        mcp.run(transport="stdio")
+    task = load_task(args.task_file)
+    # print(f"Loaded task: {task.model_dump_json(indent=2)}", file=sys.stderr)
+    MBPPTools(task)
+#     code = """
+# def test_duplicate(arraynums):
+#     seen = set()
+#     for n in arraynums:
+#         if n in seen:
+#             return True
+#         seen.add(n)
+#     return False
+# """
+#     result = tools.run_tests(code)  # Example code to run tests
+#     print(f"Test result: {result}", file=sys.stderr)
+
+    if args.transport == "http":
+        # IN FastMCP HTTP == STREAMABLE-HTTP
+        mcp.run(transport="http",
+                host=args.host,
+                port=args.port,
+                show_banner=False)
     else:
-        mcp.run(
-            transport="http",
-            host=args.host,
-            port=args.port,
-            path="/mcp",
-        ) 
-
-
+        mcp.run(show_banner=False)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except AgentError as e:
+        print(f"AgentError: {e}", file=sys.stderr)
+    except asyncio.exceptions.CancelledError:
+        pass
