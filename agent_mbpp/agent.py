@@ -62,8 +62,9 @@ class MBPPAgent:
         tests = "\n".join(task.test_list)
         self.user_context = (
             f"{task.task_definition}\n\n"
-            f"Function Signature: {task.function_definition}\n\n")
-            # f"Your solution must pass these tests:\n{tests}")
+            f"Function Signature: {task.function_definition}\n\n"
+            f"Your task is to implement minimal function that satisfies the following tests:\n{tests}")
+        print(f"{YELLOW}Initialized user context:\n{self.user_context}{RESET}")
 
     def update_steps(self,
                      code: str,
@@ -116,11 +117,16 @@ class MBPPAgent:
             ]
 
             # Generate a solution using the LLM
-            llm_response: LLMResult = self.llm.send_request(messages, 2000)
+            llm_response: LLMResult = self.llm.send_request(messages, 4000)
+            print(f"{RED}====================================================={RESET}")
+            print(f"{BLUE}LLM Response: {llm_response}{RESET}")
             # print(f"\nLLM Result: {llm_response}")
             code = self.extract_code(llm_response.content)
+            print(f"{YELLOW}Extracted Code:\n{code}{RESET}")
             # print(f"\nCode Extracted: {code}")
             result: SandboxResult = self.sanbox.run(code)
+            print(f"{GREEN}Sandbox Result: {result}{RESET}")
+            print(f"{RED}====================================================={RESET}")
             # print(f"\nSandbox Result{result}")
             self.update_steps(code, llm_response, result)
             self._update_user_context(code, result)
