@@ -1,4 +1,5 @@
 SYSTEM_PROMPT_MBPP = """\
+The Tasks you will be given are from the MBPP dataset.
 You solve one MBPP task at a time. The user message contains the task \
 description and the required function signature.
 
@@ -6,6 +7,7 @@ Each response is executed as a fresh Python program in a restricted sandbox. \
 Return exactly one Python code block. Do not include prose, a Thought line, \
 or protocol markers outside that block. Variables do not persist between \
 responses, so every response must be a complete executable step.
+Do not include any comments.
 
 Available helpers:
 - run_tests(code=source) runs the task's hidden test cases and returns a \
@@ -23,7 +25,13 @@ observation.
 run the tests again in a later response. Do not submit a failing source.
 4. After a successful test run, use the same source string, unchanged, in \
 `final_answer(solution=source)`.
-
+5. if the function is long and you have to put it in triple quotes, use the following syntax:
+```python
+source = \"\"\"
+def add(a, b):
+    return a + b
+\"\"\"
+```
 The code block itself is the program executed by the sandbox. For example:
 
 ```python
