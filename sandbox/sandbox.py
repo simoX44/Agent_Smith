@@ -76,7 +76,9 @@ class Sandbox:
             self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
             for tool in self.tools:
-                if tool["name"] in {"final_answer", "__builtins__",
+                if tool["name"] in {
+                    "final_answer",
+                    "__builtins__",
                     "list_resources",
                     "read_resource",
                     "list_prompts",
@@ -242,7 +244,7 @@ class Sandbox:
 
                     if message["type"] == "mcp_call":
                         mcp_started = time.monotonic()
-                        
+
                         try:
                             if self.mcp_client is None:
                                 raise RuntimeError(
@@ -271,7 +273,7 @@ class Sandbox:
                                     arguments=arguments.get("arguments"),
                                 )
                             else:
-                                raise ValueError(f"Unknown MCP operation: {operation}") 
+                                raise ValueError(f"Unknown MCP operation: {operation}")
 
                         except Exception as e:
                             reply = {
@@ -288,12 +290,11 @@ class Sandbox:
                         finally:
                             # MCP waiting does not consume the code's time budget.
                             deadline += time.monotonic() - mcp_started
-                        
+
                         try:
                             parent_conn.send(reply)
                         except (BrokenPipeError, EOFError, OSError):
                             break
-
 
                     elif message["type"] == "control":
                         if message["exception"] == "KeyboardInterrupt":
@@ -303,7 +304,6 @@ class Sandbox:
                             raise SystemExit(message.get("code"))
 
                         raise RuntimeError("Unknown child control exception.")
-
 
                     elif message["type"] == "result":
                         result = message["result"]
@@ -381,8 +381,6 @@ class Sandbox:
                     result.stderr = stderr_data[:limit].decode(
                         "utf-8", errors="replace"
                     )
-              
-
             finally:
                 stdout_file.close()
                 stderr_file.close()
@@ -415,7 +413,7 @@ class Sandbox:
                     error.original_type = response.get(
                         "error_type", "MCPToolError"
                     )
-                    raise error 
+                    raise error
 
                 if response.get("type") == "mcp_response":
                     # if the model want the tool call
@@ -510,7 +508,7 @@ class Sandbox:
             answer_globals,
         )
 
-        safe_globals["final_answer"] = answer_globals["final_answer"]        
+        safe_globals["final_answer"] = answer_globals["final_answer"]
 
         if self.tools is not None:
             safe_globals.update(self._get_tools()) 
