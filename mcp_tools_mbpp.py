@@ -83,13 +83,13 @@ except Exception as e:
                         status = False
                         raise Exception(f"Test failed: {test}\nOutput: {res.get('output', '')}")
                 me = {"success": status,
-                        "output": "All tests passed."}
+                      "output": "All tests passed."}
                 print(f"{GREEN}All tests passed. \n{me}{RESET}", file=sys.stderr)
                 return me
             except Exception as e:
                 print(f"{RED}Error during test execution: {e}{RESET}", file=sys.stderr)
-                me =  {"success": False,
-                        "output": str(e)}
+                me = {"success": False,
+                      "output": str(e)}
                 print(f"{RED}Returning error result:\n{me}{RESET}", file=sys.stderr)
                 return me
 

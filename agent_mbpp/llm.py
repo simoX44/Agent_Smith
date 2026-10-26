@@ -72,11 +72,8 @@ class LLM:
                 print(f"{RED}{msg}: {e.message}. Rotating API key...{RESET}", file=sys.stderr)
             elif isinstance(e, AuthenticationError):
                 print(f"{RED}Authentication failed. Check your API key. Rotating API key...{RESET}", file=sys.stderr)
-            try:
-                self.rotate_api_key()
-                return self.send_request(messages, max_tokens)
-            except Exception as inner_e:
-                raise LLMError(f"Failed to rotate API key after error: {inner_e}") from inner_e
+            self.rotate_api_key()
+            return self.send_request(messages, max_tokens)
 
         except APIConnectionError as e:
             raise LLMError(f"Could not connect to OpenAI: {e.__cause__}") from e
