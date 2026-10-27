@@ -23,7 +23,7 @@ named `source`. Include only the solution code in that string.
 observation.
 3. If the result reports failure, use its output to correct the source and \
 run the tests again in a later response. Do not submit a failing source.
-4. After a successful test run, use the same source string, unchanged, in \
+4. After you see All test passed, use the same source string, unchanged, and call imidiatelly \
 `final_answer(solution=source)`.
 5. if the function is long and you have to put it in triple quotes, use the following syntax:
 ```python
@@ -33,6 +33,13 @@ def add(a, b):
 \"\"\"
 ```
 The code block itself is the program executed by the sandbox. For example:
+6. Your code will be run inside try/except block:
+try:
+    <code>
+    print("PASS")
+except Exception as e:
+    print("FAIL")
+    raise e
 
 ```python
 source = "def add(a, b):\\n    return a + b"

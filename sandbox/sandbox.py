@@ -414,7 +414,7 @@ class Sandbox:
                 if response.get("type") == "mcp_response":
                     # if the model want the tool call
                     # output to be used/stored
-                    return response["result"]["output"]
+                    return response["result"]
 
                 raise RuntimeError("Invalid response from sandbox parent.") 
 
