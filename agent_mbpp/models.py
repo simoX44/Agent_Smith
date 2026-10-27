@@ -21,7 +21,7 @@ class LLMResult(BaseModel):
     content: str | None = Field(default=None)
     input_tokens: int = Field(default=0)
     output_tokens: int = Field(default=0)
-    total_requests: int = Field(default=1)
+    retries: int = Field(default=0)
     request_time_ms: float
     finish_reason: str | None = Field(default=None)
     raw_error: str | None = None

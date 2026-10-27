@@ -7,9 +7,12 @@ import sys
 
 RED = "\033[91m"
 GREEN = "\033[92m"
+MAGENTA = "\033[95m"
 RESET = "\033[0m"
 
+
 class LLM:
+    """A class to interact with the OpenAI LLM API, handling multiple API keys and errors."""
 
     def __init__(self, model_name: str, provider_url: str, api_keys: list[str]):
         self.model_name = model_name
@@ -17,40 +20,12 @@ class LLM:
         self.api_keys = api_keys
         self.active_api_key_index = 0
         self.failed_api_keys = set()
+        self.retries = 0
         self.client = OpenAI(
             api_key=self.api_keys[self.active_api_key_index],
             base_url=provider_url
         )
         self.__test()
-
-    def rotate_api_key(self) -> None:
-        """Rotate to the next API key in the list."""
-        self.failed_api_keys.add(self.active_api_key_index)
-        self.active_api_key_index = (self.active_api_key_index + 1) % len(self.api_keys)
-        if self.active_api_key_index in self.failed_api_keys:
-            raise LLMError(
-                "All API keys have been exhausted or failed. "
-                "Please check your API keys."
-            )
-        self.client.api_key = self.api_keys[self.active_api_key_index]
-        print(f"Rotated to API key index: {self.active_api_key_index}")
-
-    # def handle_openai_errors(self, err: Exception) -> Callable:
-    #     """Decorator to handle OpenAI errors and raise LLMError."""
-    #     if isinstance(err, RateLimitError):
-    #         # Check if it's out of credits vs rate limit
-    #         is_quota = "quota" in str(err).lower() or "balance" in str(err).lower()
-    #         msg = "API credits exhausted" if is_quota else "Rate limit exceeded"
-    #         self.rotate_api_key()
-    #         raise LLMError(f"{msg}: {err.message}") from err
-    #     if isinstance(err, AuthenticationError):
-    #         raise LLMError("Authentication failed. Check your API key.") from err
-    #     if isinstance(err, APIConnectionError):
-    #         raise LLMError(f"Could not connect to OpenAI: {err.__cause__}") from err
-    #     if isinstance(err, OpenAIError):
-    #         # Catch-all for any other OpenAI-specific error
-    #         raise LLMError(f"An OpenAI error occurred: {err}") from err
-    #     raise LLMError(f"An unexpected error occurred: {err}") from err
 
     def send_request(self, messages: list[dict], max_tokens: int = 200) -> LLMResult:
         """Send a request to the LLM and handle errors.
@@ -63,7 +38,10 @@ class LLM:
             LLMError: If an error occurs during the request.
         """
         try:
-            return self._send_request_internal(messages, max_tokens)
+            result: LLMResult = self._send_request_internal(messages,
+                                                            max_tokens)
+            self._reset_retries()
+            return result
         except (RateLimitError, AuthenticationError) as e:
             if isinstance(e, RateLimitError):
                 # Check if it's out of credits vs rate limit
@@ -72,7 +50,7 @@ class LLM:
                 print(f"{RED}{msg}: {e.message}. Rotating API key...{RESET}", file=sys.stderr)
             elif isinstance(e, AuthenticationError):
                 print(f"{RED}Authentication failed. Check your API key. Rotating API key...{RESET}", file=sys.stderr)
-            self.rotate_api_key()
+            self._rotate_api_key()
             return self.send_request(messages, max_tokens)
 
         except APIConnectionError as e:
@@ -81,6 +59,44 @@ class LLM:
         except OpenAIError as e:
             # Catch-all for any other OpenAI-specific error
             raise LLMError(f"An OpenAI error occurred: {e}") from e
+
+    def _increment_retries(self) -> None:
+        """Increment the request count and rotate API key if necessary."""
+        self.retries += 1
+
+    def _reset_retries(self) -> None:
+        """Reset the request count."""
+        self.retries = 0
+
+    def _rotate_api_key(self) -> None:
+        """Rotate to the next API key in the list."""
+        self.failed_api_keys.add(self.active_api_key_index)
+        self.active_api_key_index = (self.active_api_key_index + 1) % len(self.api_keys)
+        if self.active_api_key_index in self.failed_api_keys:
+            raise LLMError(
+                "All API keys have been exhausted or failed. "
+                "Please check your API keys."
+            )
+        self.client.api_key = self.api_keys[self.active_api_key_index]
+        self._increment_retries()
+        print(f"Rotated to API key index: {self.active_api_key_index}")
+
+    # def handle_openai_errors(self, err: Exception) -> Callable:
+    #     """Decorator to handle OpenAI errors and raise LLMError."""
+    #     if isinstance(err, RateLimitError):
+    #         # Check if it's out of credits vs rate limit
+    #         is_quota = "quota" in str(err).lower() or "balance" in str(err).lower()
+    #         msg = "API credits exhausted" if is_quota else "Rate limit exceeded"
+    #         self._rotate_api_key()
+    #         raise LLMError(f"{msg}: {err.message}") from err
+    #     if isinstance(err, AuthenticationError):
+    #         raise LLMError("Authentication failed. Check your API key.") from err
+    #     if isinstance(err, APIConnectionError):
+    #         raise LLMError(f"Could not connect to OpenAI: {err.__cause__}") from err
+    #     if isinstance(err, OpenAIError):
+    #         # Catch-all for any other OpenAI-specific error
+    #         raise LLMError(f"An OpenAI error occurred: {err}") from err
+    #     raise LLMError(f"An unexpected error occurred: {err}") from err
 
     def __test(self) -> None:
         try:
@@ -139,6 +155,7 @@ class LLM:
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 request_time_ms=request_time_ms,
+                retries=self.retries,
                 finish_reason=finish_reason,
                 raw_error=None,
             )
@@ -150,6 +167,7 @@ class LLM:
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 request_time_ms=request_time_ms,
+                retries=self.retries,
                 finish_reason=finish_reason,
                 raw_error=None,
             )
@@ -160,6 +178,7 @@ class LLM:
             input_tokens=input_tokens,
             output_tokens=output_tokens,
             request_time_ms=request_time_ms,
+            retries=self.retries,
             finish_reason=finish_reason,
             raw_error=None,
         )
