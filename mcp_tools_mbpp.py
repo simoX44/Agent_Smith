@@ -86,8 +86,10 @@ class MBPPTools:
         """Register the tools with FastMCP."""
         @mcp.tool()
         def run_tests(code: str) -> Dict[str, bool | str]:
-            return {"success": False, "output": "No task loaded."}
+            # return {"success": False, "output": "No task loaded."}
             """Run the provided code against the test cases in the task.
+            This function runs a block of code against the test cases defined in the MBPP task.
+            It returns a dictionary indicating whether all tests passed and the output of the test execution.
             Args:
                 code (str): The code to be tested.
             Returns:
@@ -96,6 +98,8 @@ class MBPPTools:
                     "success": bool: True if all tests passed, False otherwise.
                     "output": str: The output of the test execution or error message.
                 }
+            Example:
+               run_tests("def add(a, b): return a + b")
             """
             if not code:
                 return {"success": False, "output": "No code provided."}
