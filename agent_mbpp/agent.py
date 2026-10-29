@@ -67,7 +67,7 @@ class MBPPAgent:
                 print(f"\n\n{RED}======================================={RESET}")
                 print(f"{MAGENTA}USER CONTEXT:\n{user_context}{RESET}")
 
-                llm_response: LLMResult = self.llm.send_request(messages, 2000)
+                llm_response: LLMResult = self.llm.send_request(messages)
                 self._update_tokens_used(llm_response)
                 print(f"{BLUE}LLM Response:\n{llm_response}{RESET}")
 
@@ -95,7 +95,7 @@ class MBPPAgent:
                 total_requests=sum([step.retries + 1 for step in self.steps]),
                 total_input_tokens=sum([step.input_tokens for step in self.steps]),
                 total_output_tokens=sum([step.output_tokens for step in self.steps]),
-                total_time_seconds=sum([step.request_time_ms for step in self.steps]),
+                total_time_seconds=sum([(step.request_time_ms/1000) for step in self.steps]),
                 steps=self.steps,
             )
 
@@ -149,7 +149,9 @@ class MBPPAgent:
         return user_context
 
     def _build_system_prompt(self) -> str:
-        return SYSTEM_PROMPT_MBPP + "\n\n" + self.sanbox.get_manual()
+        tmp =  SYSTEM_PROMPT_MBPP + "\n\n" + self.sanbox.get_manual()
+        print(f"{YELLOW}Initialized system prompt:\n{tmp}{RESET}")
+        return tmp
 
     def _update_steps(
             self,
