@@ -10,6 +10,8 @@ build/
 
 # Environment
 .env
+out.json
+moulinette
 
 # Evaluation outputs (auto-generated)
 evaluations/
