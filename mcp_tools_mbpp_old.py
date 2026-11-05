@@ -5,9 +5,13 @@ from tools.run_test import run_test
 from fastmcp import FastMCP
 import argparse
 from typing import Any
-
+from pydantic import BaseModel
 
 mcp = FastMCP("Agent-smith")
+
+class Mmouis(BaseModel):
+    a: int
+    b: int
 
 class MBPPTool:
     """Bind the MBPP test tool to one validated task."""
@@ -19,6 +23,13 @@ class MBPPTool:
         """Return test feedback for the candidate Python source."""
         return run_test(solution, self.task_input)
 
+    def test(self) -> Mmouis:
+        """Return a test result for the candidate Python source."""
+        return Mmouis(a=1, b=2)
+    
+    def add(self, a, b) -> int:
+        """Return the sum of two integers."""
+        return a + b
 
 def main() -> None:
 
@@ -49,6 +60,8 @@ def main() -> None:
     tool = MBPPTool(task_input) 
 
     mcp.add_tool(tool.run_tests)
+    mcp.add_tool(tool.test)
+    mcp.add_tool(tool.add)
 
     @mcp.resource("mbpp://task", mime_type="application/json")
     def task_resource() -> str:

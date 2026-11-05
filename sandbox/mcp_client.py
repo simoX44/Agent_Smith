@@ -6,7 +6,7 @@ from concurrent.futures import (
     TimeoutError as FutureTimeoutError,
 )
 from typing import Any
-
+import pickle
 from fastmcp import Client
 from fastmcp.client.transports import StdioTransport
 import math
@@ -136,18 +136,22 @@ class MCPClient:
             )
 
             # Wake the caller on either successful connection or failure.
+            # avoid waiting for the full timeout if the client fails to start.
+            # and return the original exception to the caller.
             self.client_future.add_done_callback(
                 lambda _: self.start_event.set()
             )
-
+            
+            # block until connected or failed; the timeout stops a hung startup
             if not self.start_event.wait(timeout=self.startup_timeout):
                 raise TimeoutError(
                     "MCP startup exceeded its deadline."
                 )
-
+            
+            # If the client_future is done, check for exceptions and raise them
             if self.client_future.done():
                 self.client_future.result()
-
+        
             if self.client is None:
                 raise RuntimeError(
                     "MCP session ended before startup completed."
@@ -336,9 +340,15 @@ class MCPClient:
             raise
         
 
-        # FastMCP gives us the original parsed Python result here.
+        # If the tool returned structured data, attempt to pickle it. 
+        #If pickling fails, return the structured content instead.
         if result.data is not None:
-            return result.data
+            try:
+                pickle.dumps(result.data)
+            except (pickle.PicklingError, TypeError, AttributeError):
+                return result.structured_content
+
+            return result.data 
 
         # Generic fallback for MCP servers returning only content blocks.
         return [
