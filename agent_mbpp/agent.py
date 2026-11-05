@@ -4,7 +4,7 @@ from agent_mbpp.llm import LLM, LLMResult
 from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent_mbpp.parsing import load_task, Args
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
-from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP
+from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
 from agent_mbpp.error import AgentError
 from typing import List, Optional
 
@@ -51,7 +51,8 @@ class MBPPAgent:
         try:
             # Prepare the messages for the LLM
             system_prompt = self._build_system_prompt()
-            user_context = self._build_user_context(task)
+            initial_user_context = self._build_user_context(task)
+            user_context = initial_user_context
 
             for _ in range(MAX_ITERATIONS):
                 messages = [
@@ -67,7 +68,10 @@ class MBPPAgent:
                 print(f"\n\n{RED}======================================={RESET}")
                 print(f"{MAGENTA}USER CONTEXT:\n{user_context}{RESET}")
 
-                llm_response: LLMResult = self.llm.send_request(messages)
+                llm_response: LLMResult = self.llm.send_request(
+                    messages=messages,
+                    max_tokens=self._allowed_token_limit()
+                    )
                 self._update_tokens_used(llm_response)
                 print(f"{BLUE}LLM Response:\n{llm_response}{RESET}")
 
@@ -79,7 +83,9 @@ class MBPPAgent:
                 print(f"{RED}============================================{RESET}")
 
                 self._update_steps(code, llm_response, result)
-                user_context = self._update_user_context(code, result, user_context)
+                user_context = self._update_user_context(llm_response,
+                                                         result,
+                                                         initial_user_context)
                 if result.final_answer:
                     break
 
@@ -127,6 +133,16 @@ class MBPPAgent:
             print(f"solution has been put in {output_file}")
         return solution
 
+    def _allowed_token_limit(self) -> int:
+        """Calculate the maximum tokens allowed for the LLM request."""
+        res = MAX_OUTPUT_TOKENS - self.output_tokens_used
+        print(f"{YELLOW}Allowed token limit for LLM request: {res}{RESET}")
+        if res <= 0:
+            raise AgentError(
+                f"Input token limit exceeded: {self.output_tokens_used}/{MAX_OUTPUT_TOKENS}"
+            )
+        return res
+
     def _update_tokens_used(self, llm_result: LLMResult) -> None:
         self.input_tokens_used += llm_result.input_tokens
         self.output_tokens_used += llm_result.output_tokens
@@ -148,8 +164,25 @@ class MBPPAgent:
         print(f"{YELLOW}Initialized user context:\n{user_context}{RESET}")
         return user_context
 
+    def _update_user_context(self,
+                             llm_response: LLMResult,
+                             result: SandboxResult,
+                             user_context: str) -> None:
+        # observation = (f"stdout: {result.stdout}\nstderr: {result.stderr}")
+        # if result.error:
+        #     observation += f"\nerror: {result.error}"
+        new_context = (
+            f"{user_context}"
+            f"\n\nAssisstant = {llm_response.content}"
+            f"\n\nObservation = {str(result)}")
+        return new_context
+        # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
+
     def _build_system_prompt(self) -> str:
-        tmp =  SYSTEM_PROMPT_MBPP + "\n\n" + self.sanbox.get_manual()
+        tmp = (f"{SYSTEM_PROMPT_MBPP}\n\n"
+               f"{self.sanbox.get_mcp_tools()}\n\n"
+               f"{RULES_MBPP}\n\n"
+               f"{EXAMPLE_MBPP}")
         print(f"{YELLOW}Initialized system prompt:\n{tmp}{RESET}")
         return tmp
 
@@ -173,16 +206,6 @@ class MBPPAgent:
             retries=model_response.retries,
         )
         self.steps.append(step)
-
-    def _update_user_context(self, code: str, result: SandboxResult,
-                             user_context: str) -> None:
-        new_context = (
-            f"{user_context}"
-            f"\n\nCode Extracted: {code}"
-            f"\n\nSandbox Output: {str(result)}"
-        )
-        return new_context
-        # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
 
     def _init_sandbox(self) -> Sandbox:
         # try:
