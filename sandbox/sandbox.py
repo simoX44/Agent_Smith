@@ -12,7 +12,7 @@ from sandbox.mcp_client import MCPClient
 
 from sandbox.config import SandboxConfig
 from contextlib import redirect_stdout, redirect_stderr
-
+from io import FileIO
 from sandbox.security import (
     install_filesystem_guard,
     install_network_guard,
@@ -75,6 +75,7 @@ class Sandbox:
         try:
             self.mcp_client.start()
             self.tools = self.mcp_client.list_tools()
+            # prevent MCP tool names from conflicting with Sandbox helpers
             for tool in self.tools:
                 if tool["name"] in {
                     "final_answer",
@@ -101,7 +102,6 @@ class Sandbox:
         self.started = True
 
     def close(self) -> None:
-
         """Close MCP and reset state, propagating cleanup errors."""
         try:
             if self.mcp_client is not None:
@@ -112,81 +112,20 @@ class Sandbox:
             self.tools = None
             self.started = False
 
-    def _child_entry(
-        self,
-        code: str,
-        connection: Connection,
-        unused_connection: Connection,
-        stdout_file: BinaryIO,
-        stderr_file: BinaryIO,
-    ) -> None:
-        """Run code in the child and send its result or control exception."""
-        # The child must not retain the parent's endpoint.
-        unused_connection.close()
-        
-        self.connection = connection
-        
-        self._stdout_capture = BoundedTextCapture(
-            stdout_file,
-            self.max_output_bytes,
-        )
-        self._stderr_capture = BoundedTextCapture(
-            stderr_file,
-            self.max_output_bytes,
-        )
-        def send_to_parent(message: dict[str, Any]) -> None:
-            """Send a message unless the parent has already closed its pipe."""
-            try:
-                connection.send(message)
-            except (BrokenPipeError, ConnectionResetError, EOFError):
-                pass
-
-        try:
-            try:
-                result = self._execute(code)
-
-            except KeyboardInterrupt:
-                send_to_parent({
-                    "type": "control",
-                    "exception": "KeyboardInterrupt",
-                })
-
-            except SystemExit as e:
-                exit_code = e.code
-
-                # Keep the control message limited to simple values.
-                if exit_code is not None and not isinstance(exit_code, (int, str)):
-                    exit_code = "Sandbox requested exit."
-
-                send_to_parent({
-                    "type": "control",
-                    "exception": "SystemExit",
-                    "code": exit_code,
-                })
-
-            else:
-                send_to_parent({
-                    "type": "result",
-                    "result": result,
-                })
-
-        finally:
-            connection.close()
-            self.connection = None
-            self._stdout_capture.close()
-            self._stderr_capture.close()
-
 
     def run(self, code: str) -> SandboxResult:
         """Run Python in a child and return output, status, and any answer."""
         if not self.started:
             raise RuntimeError("Sandbox is not started.")
-        
+       
+        # Create temporary files for capturing stdout and stderr.
         stdout_file = tempfile.TemporaryFile(mode="w+b", buffering=0)
         stderr_file = tempfile.TemporaryFile(mode="w+b", buffering=0)
         result: SandboxResult | None = None
-        
+       
+        # creat 2 endpoints for the parent and child processes to communicate
         parent_conn, child_conn = Pipe()
+        # create a child process to run the code in a restricted environment
         process = Process(
             target=self._child_entry,
             args=(
@@ -205,7 +144,7 @@ class Sandbox:
 
             # The parent must not retain the child's endpoint.
             child_conn.close()
-
+            # set a deadline for the execution time limit
             deadline = (
                 time.monotonic()
                 + self.config.max_execution_time_seconds
@@ -226,7 +165,9 @@ class Sandbox:
                         ),
                     )
                     return result
-
+                
+                # wait for either a message from the 
+                # child or the child process to exit
                 ready = wait(
                     [parent_conn, process.sentinel],
                     timeout=remaining,
@@ -239,7 +180,7 @@ class Sandbox:
                 if parent_conn in ready:
                     try:
                         message = parent_conn.recv()
-                    except EOFError:
+                    except (EOFError, OSError):
                         break
 
                     if message["type"] == "mcp_call":
@@ -276,13 +217,15 @@ class Sandbox:
                                 raise ValueError(f"Unknown MCP operation: {operation}")
 
                         except Exception as e:
+                            # meke error reply to the child with the exception details
                             reply = {
                                 "type": "mcp_error",
                                 "error": str(e),
                                 "error_type": type(e).__name__,
-                            } 
+                            }
 
                         else:
+                            # make reply to the child with the result of the MCP call
                             reply = {
                                 "type": "mcp_response",
                                 "result": response,
@@ -292,8 +235,11 @@ class Sandbox:
                             deadline += time.monotonic() - mcp_started
 
                         try:
+                            # send the reply back to the child process
                             parent_conn.send(reply)
-                        except (BrokenPipeError, EOFError, OSError):
+                        except (EOFError, OSError):
+                            # if the child has already closed its connection
+                            # we just break the loop
                             break
 
                     elif message["type"] == "control":
@@ -385,21 +331,98 @@ class Sandbox:
                 stdout_file.close()
                 stderr_file.close()
 
+    def _child_entry(
+        self,
+        code: str,
+        connection: Connection,
+        unused_connection: Connection,
+        stdout_file: BinaryIO,
+        stderr_file: BinaryIO,
+    ) -> None:
+        """Run code in the child and send its result or control exception."""
+        # The child must not retain the parent's endpoint.
+        unused_connection.close()
+        
+        self.connection = connection
+        
+        self._stdout_capture = BoundedTextCapture(
+            stdout_file,
+            self.max_output_bytes,
+        )
+        self._stderr_capture = BoundedTextCapture(
+            stderr_file,
+            self.max_output_bytes,
+        )
+
+        def send_to_parent(message: dict[str, Any]) -> None:
+            """Send a message unless the parent has already closed its pipe."""
+            try:
+                connection.send(message)
+            except (OSError, EOFError):
+                pass
+
+        try:
+            try:
+                result = self._execute(code)
+
+            except KeyboardInterrupt:
+                send_to_parent({
+                    "type": "control",
+                    "exception": "KeyboardInterrupt",
+                })
+
+            except SystemExit as e:
+                exit_code = e.code
+
+                # Keep the control message limited to simple values.
+                if exit_code is not None and not isinstance(exit_code, (int, str)):
+                    exit_code = "Sandbox requested exit."
+
+                send_to_parent({
+                    "type": "control",
+                    "exception": "SystemExit",
+                    "code": exit_code,
+                })
+
+            else:
+                send_to_parent({
+                    "type": "result",
+                    "result": result,
+                })
+
+        finally:
+            connection.close()
+            self.connection = None
+            self._stdout_capture.close()
+            self._stderr_capture.close()
+
     def _make_callable(
         self,
         tool_name: str,
         operation: str = "call_tool",
+        param_names=()
     ) -> Callable[..., Any]:
         """Return a callable that forwards an MCP request to the parent."""
-        def wrapper(**kwargs: Any) -> Any:
+        def wrapper(*args, **kwargs: Any) -> Any:
             """Return the MCP response or raise an MCPToolError."""
+            if len(args) > len(param_names):
+                raise TypeError(
+                    f"{tool_name}() takes {len(param_names)} positional "
+                    f"arguments but {len(args)} were given."
+                )
+            for name, value in zip(param_names, args):
+                if name in kwargs:
+                    raise TypeError(
+                        f"{tool_name}() got multiple values for argument '{name}'."
+                    )
+                kwargs[name] = value
+
             if self.connection is None:
                 raise ValueError("Sandbox connection is not initialized.")
             
-            remaining_time = signal.alarm(0)  # Pause the child alarm during MCP.
+            remaining_time = signal.alarm(0) # Pause the child alarm during MCP.
             try:
-                self.connection.send({
-                    "type": "mcp_call",
+                self.connection.send({"type": "mcp_call",
                     "operation": operation,
                     "tool_name": tool_name,
                     "arguments": kwargs,
@@ -409,8 +432,8 @@ class Sandbox:
 
                 if response.get("type") == "mcp_error":
                     error = MCPToolError(response["error"])
-                    error.tool_name = tool_name
-                    error.original_type = response.get(
+                    error.tool_name = tool_name # type: ignore
+                    error.original_type = response.get( # type: ignore
                         "error_type", "MCPToolError"
                     )
                     raise error
@@ -418,7 +441,7 @@ class Sandbox:
                 if response.get("type") == "mcp_response":
                     # if the model want the tool call
                     # output to be used/stored
-                    return response["result"]["output"]
+                    return response["result"]
 
                 raise RuntimeError("Invalid response from sandbox parent.") 
 
@@ -431,12 +454,15 @@ class Sandbox:
     def _get_tools(self) -> dict[str, object]:
         """Return discovered tools and MCP helpers as Python callables."""
 
-        if self.tools == None:
+        if self.tools is None:
             raise ValueError("Tools are not available.")
-
+        
         tools: dict[str, object] = {}
         for tool in self.tools:
-            tools[tool["name"]] = self._make_callable(tool["name"])
+            schema = tool.get("inputSchema", tool.get("input_schema", {}))
+            param = tuple(schema.get("properties", {}).keys())
+            tools[tool["name"]] = self._make_callable(tool["name"],
+                                                      param_names=param)
 
         for operation in ( "list_resources",  "read_resource", "list_prompts",
                             "get_prompt",):
