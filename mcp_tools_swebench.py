@@ -1,6 +1,8 @@
-from agent import DockerManager, parse_task_file, parse_server_args
+from agent import (DockerManager, LocalManager, ServerArgs, SWEBenchTaskInput,
+                   load_task, get_server_args)
 from fastmcp import FastMCP
 import shlex
+import signal
 import sys
 import os
 
@@ -24,9 +26,15 @@ except OSError as e:
 
 n = text.count(old)
 if n != 1:
-    sys.exit(f"Error: old_str found {n} times in {path}, expected exactly 1! "
-             "Try to be more precise about old_str by giving more "
-             "context of it.")
+    sys.exit(f"Error: old_str found {n} times in {path}, expected exactly 1!"
+             "Try to be more precise about old_str by giving more"
+             "context of it."
+             "The read_file() tool tend to add 1 additional space between the colon and"
+             " the content. Take that in consideration."
+             "Ex:"
+             "read_file ourput --> [200: print('hello world')]"
+             "real_file_content --> [print('hello world')]"
+             f"old_str received:{old}")
 
 with open(path, "w", encoding="utf-8", newline="") as f:
     f.write(text.replace(old, new, 1))
@@ -35,10 +43,27 @@ print(f"Successfully edited {path}")
 
 
 class SWEBenchServer:
-    def __init__(self, docker_image: str, transport: str,
-              eval_script: str, host: str, port: int) -> None:
-        self.workdir = "/testbed"
-        self.docker_manager = DockerManager(docker_image, self.workdir)
+    def __init__(self, transport: str, host: str, port: int,
+                 eval_script: str | None=None,
+                 docker_image: str | None=None) -> None:
+        """
+        If there is no docker image and the variable TESTBED_PATH
+        have beed given, then use the local manager.
+
+        If there is a docker image, then use the docker manager
+        """
+
+        signal.signal(signal.SIGTERM, lambda signum, frame: exit(0))
+
+        if not docker_image:
+            try:
+                self.workdir = os.environ["TESTBED_PATH"]
+            except KeyError:
+                raise KeyError("TESTBED_PATH not found.")
+            self.manager = LocalManager(self.workdir)
+        else:
+            self.workdir = "/testbed"
+            self.manager = DockerManager(docker_image, self.workdir)
 
         # initialise the server
         self.server = FastMCP("SWE_bench server")
@@ -111,13 +136,25 @@ class SWEBenchServer:
                         line_num += i
                     else:
                         break
-                # 5 is the initial space that there was.
+                # 1 is the initial tab that there was.
                 # We do that to keep indentation clean.
-                line = line[len(line_num):][5:]    
+                line = line[len(line_num):][1:]
 
                 lines.append(f"{line_num}: {line}")
 
             return "\n".join(lines)
+
+        def _find_cmd(directory: str, ftype: str, pattern: str) -> list[str]:
+            excluded = [".git", ".venv", "venv", "env", "__pycache__", "node_modules",
+                        "build", "*.egg-info", ".circleci", ".mypy_cache", ".pytest_cache"]
+
+            prune = []
+            for d in excluded:
+                prune += ["-o", "-name", d] if prune else ["-name", d]
+            return ["find", directory,
+                    "(", *prune, ")", "-prune",
+                    "-o", "-type", ftype, "-name", pattern, "-print"]
+
 
         ############# File system tools #############
         @self.server.tool
@@ -127,14 +164,25 @@ class SWEBenchServer:
                     <line_number>: <line_content>
                     <line_number>: <line_content>
                     ...
+            each line is:
+                the number, a colon, one space, then the exact content;
+            this prefix is not part of the file; remove it when you copy text into edit_file
             """
-            if "test" in filepath.removeprefix("/testbed"):
-                return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
-                                         " Only use run_test() tool which give you all necessary informations"
-                                         " about the errors and expectations of the code output. Call run_test()", 1)
+            if "test" in filepath.removeprefix(self.workdir):
+                return output_to_str(
+                    "",
+                    "It is FORBIDEN for you to search/read and execute test files."
+                    " Only use run_test() tool which give you all necessary informations"
+                    " about the errors and expectations of the code output. Call run_test()",
+                    1)
+            if start_line <= 0 or end_line <= 0:
+                return output_to_str(
+                    "",
+                    "Line need to be superior to 0",
+                    1)
 
             # A pipe needs bash, so every value is quoted/cast before interpolation
-            docker_output = self.docker_manager.exec_command(
+            docker_output = self.manager.exec_command(
                 f"cat -n {shlex.quote(filepath)} | sed -n '{start_line},{end_line}p'",
                 workdir=os.path.dirname(filepath))
             docker_output["output"] = format_filesystem_output(docker_output["output"])
@@ -151,7 +199,7 @@ class SWEBenchServer:
             """
 
             # list form: no shell, each argument reaches python untouched
-            docker_output = self.docker_manager.exec_command(
+            docker_output = self.manager.exec_command(
                 ["python", "-c", EDIT_FILE_SCRIPT, filepath, old_str, new_str],
                 workdir=os.path.dirname(filepath)
             )
@@ -167,16 +215,13 @@ class SWEBenchServer:
             list_directories() when using vague regex.
             """
 
-            if "test" in directory.removeprefix("/testbed"):
+            if "test" in directory.removeprefix(self.workdir):
                 return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
                                          " Only use run_test() tool which give you all necessary informations"
                                          " about the errors and expectations of the code output. Call run_test()", 1)
 
-            docker_output = self.docker_manager.exec_command(
-                ["find", directory, "-type", "f", "-name", pattern,
-                 "-not", "(", "-path", "*.git/*", "-o", "-path",
-                 "*egg*info*/*", "-o", "-path", "*.circleci/*", "-o",
-                 "-path", "*build/*", ")"], workdir=directory
+            docker_output = self.manager.exec_command(
+                _find_cmd(directory, "f", pattern), workdir=directory
             )
 
             return output_to_str(**docker_output)
@@ -186,16 +231,13 @@ class SWEBenchServer:
             """List all directories present at all depth of a directory
              matching a given pattern."""
 
-            if "test" in directory.removeprefix("/testbed"):
+            if "test" in directory.removeprefix(self.workdir):
                 return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
                                          " Only use run_test() tool which give you all necessary informations"
                                          " about the errors and expectations of the code output. Call run_test()", 1)
 
-            docker_output = self.docker_manager.exec_command(
-                ["find", directory, "-type", "d", "-name", pattern,
-                 "-not", "(", "-path", "*.git*", "-o", "-path",
-                 "*egg*info*", "-o", "-path", "*.circleci*", "-o",
-                 "-path", "*build/*", ")"], workdir=directory
+            docker_output = self.manager.exec_command(
+                _find_cmd(directory, "d", pattern), workdir=directory
             )
             return output_to_str(**docker_output)
 
@@ -208,7 +250,7 @@ class SWEBenchServer:
                 file:line content"""
 
             # -e protects patterns that start with "-"
-            output = self.docker_manager.exec_command(
+            output = self.manager.exec_command(
                 ["grep", "-rnE", f"--include={file_pattern}", pattern, self.workdir]
             )
             output["output"] = format_code_tools_output(output["output"])
@@ -222,7 +264,7 @@ class SWEBenchServer:
                 file:line content"""
 
             # -E is needed for | and \s, \b avoids matching "foo" in "foobar"
-            output = self.docker_manager.exec_command(
+            output = self.manager.exec_command(
                 ["grep", "-rnE", "--include=*.py",
                  rf"^\s*(async\s+)?(def|class)\s+{name}\b", self.workdir]
             )
@@ -241,7 +283,7 @@ class SWEBenchServer:
                 file:line content
             """
 
-            if "test" in filepath.removeprefix("/testbed"):
+            if "test" in filepath.removeprefix(self.workdir):
                 return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
                                          " Only use run_test() tool which give you all necessary informations"
                                          " about the errors and expectations of the code output. Call run_test()", 1)
@@ -256,7 +298,7 @@ class SWEBenchServer:
                 command = ["grep", "-HnP", pattern, filepath]
             else:
                 command = ["grep", "-rnP", "--include=*.py", pattern, self.workdir]
-            output = self.docker_manager.exec_command(command,
+            output = self.manager.exec_command(command,
                                                       workdir=os.path.dirname(filepath))
 
             # keep only the matches on the given line (file:line:content)
@@ -277,14 +319,17 @@ class SWEBenchServer:
             This returns tells you if the code passed or not, and tell you
             which tests didn't pass.
             """
-            docker_output = self.docker_manager.exec_command(self.eval_script,
-                                                             max_bytes=2_000,
-                                                             timeout=100)
-            docker_output["output"] += ("\nIf all tests passed, use "
-                                        "final_answer(get_patch()) right now"
-                                        " in one step! Call literally 'final_answer(get_path())'!"
-                                        )
-            return output_to_str(**docker_output)
+            if self.eval_script:
+                docker_output = self.manager.exec_command(self.eval_script,
+                                                          max_bytes=2_000,
+                                                          timeout=100)
+                docker_output["output"] += ("\nIf all tests passed, use "
+                                            "final_answer(get_patch()) right now"
+                                            " in one step! Call literally 'final_answer(get_path())'!"
+                                            )
+                return output_to_str(**docker_output)
+            else:
+                return "No eval script found"
 
         @self.server.tool
         def get_patch() -> str:
@@ -293,8 +338,9 @@ class SWEBenchServer:
             Use this tool only inside final_answer() with this format:
                 final_answer(get_patch())
             this avoid you to copy the patch and past it to final answer youself."""
-            # no pager is to avoid scrolling and returning the whole text imediately
-            docker_output = self.docker_manager.exec_command("git --no-pager diff")
+            docker_output = self.manager.exec_command("git -c core.fileMode=false diff",
+                                                             max_bytes=19_000,
+                                                             timeout=100)
             return output_to_str(**docker_output)
 
         @self.server.tool
@@ -302,13 +348,13 @@ class SWEBenchServer:
             """Execute a shell command in the specified working directory.
             Returns the command’s stdout, stderr, and exit code."""
 
-            if ("test" in workdir.removeprefix("/testbed") or
+            if ("test" in workdir.removeprefix(self.workdir) or
                 any("test" in i for i in command.split("/testbed"))):
                 return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
                                          " Only use run_test() tool which give you all necessary informations"
                                          " about the errors and expectations of the code output. Call run_test()", 1)
 
-            docker_output = self.docker_manager.exec_command(command, workdir=workdir)
+            docker_output = self.manager.exec_command(command, workdir=workdir)
             return output_to_str(**docker_output)
 
     def _build_prompt(self):
@@ -325,20 +371,26 @@ class SWEBenchServer:
 
     def shutdown_server(self) -> None:
         """Shutdown and remove the container"""
-        self.docker_manager.shutdown_container()
+        self.manager.shutdown()
 
 
 if __name__ == "__main__":
-    args = parse_server_args("swebench_server")
+    args: ServerArgs = get_server_args()
 
-    task_input = parse_task_file(args.task_file)
-
-    serv = SWEBenchServer(
-        docker_image=task_input.docker_image,
-        transport=args.transport,
-        eval_script=task_input.eval_script,
-        host=args.host,
-        port=args.port
-    )
+    if args.task_file:
+        task_input: SWEBenchTaskInput = load_task(args.task_file, "swebench")
+        serv = SWEBenchServer(
+            docker_image=task_input.docker_image,
+            transport=args.transport,
+            eval_script=task_input.eval_script,
+            host=args.host,
+            port=args.port
+        )
+    else:
+        serv = SWEBenchServer(
+            transport=args.transport,
+            host=args.host,
+            port=args.port
+        )
 
     serv.run_server()

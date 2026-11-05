@@ -12,9 +12,13 @@ class DockerManager:
     def __init__(self, docker_image: str, workdir: str, name: str | None = None):
         # The docker SDK automatically tracks the ID under the hood.
         # You can still view it with container.id
-        self.workdir = workdir
         self.container = self.run_container(docker_image, name)
-        self.verif_workdir()
+        self.up = True
+        if not self.verif_dir(workdir):
+            raise NotADirectoryError(
+                f"Invalid workdir: '{workdir}' does not exist"
+            )
+        self.workdir = workdir
 
     @classmethod
     def pull_image(cls, docker_image):
@@ -54,28 +58,28 @@ class DockerManager:
         container = cls.client.containers.run(docker_image, **run_options)
         return container
 
-    def verif_workdir(self):
-        """Verify if the workdir exist inside the container"""
-        # run from "/" because docker can't chdir into a workdir that doesn't exist
-        output = self.exec_command(["test", "-d", self.workdir])
-
-        if output["exit_code"] != 0:
-            print(output["errors"], file=sys.stderr)
-            raise NotADirectoryError(
-                f"Invalid workdir: '{self.workdir}' does not exist"
-            )
+    def verif_dir(self, dir: str):
+        exit_code, _ = self.container.exec_run(
+            cmd=["test", "-d", dir],
+            demux=True
+        )
+        if exit_code != 0:
+            return False
+        return True
 
     def is_authorized_path(self, path) -> bool:
         """Verify if the given path is authorized or not"""
-        return pathlib.PurePosixPath(
-             os.path.normpath(path)).is_relative_to("/testbed")
+        return pathlib.PurePosixPath(path).is_relative_to(self.workdir)
+
+    def _abs(self, directory):
+        return os.path.normpath(os.path.join(self.workdir, directory))
 
     def exec_command(
         self,
         command: str | list[str],
         workdir=None,
         timeout: int = 10,
-        max_bytes: int = 19_000,
+        max_bytes: int = 10_000,
         tries: int=0,
     ) -> dict[str, str | int]:
         """
@@ -88,17 +92,24 @@ class DockerManager:
             - a string: executed with bash -c (pipes, &&, globs...).
               Any user value inside it must be wrapped with shlex.quote().
 
-        max_bytes is set to 19k because it is the limit of the mcp server
+        max_bytes is set to 10k, mcp server limit is 19k
         """
         if workdir:
+            workdir = self._abs(workdir)
             if not self.is_authorized_path(workdir):
                 return {"output": "",
-                        "errors": f"Unauthorized path: {workdir}.\n"
+                        "errors": "Unauthorized path: "
+                                  f"{workdir}\n"
                                   f"Only commands inside {self.workdir} "
                                   "are authorized",
                         "exit_code": 1}
-        else:
-            workdir = self.workdir
+            elif not self.verif_dir(workdir):
+                return {"output": "",
+                        "errors": "Invalid path: "
+                                  f"{workdir}\n"
+                                  f"Directory not found",
+                        "exit_code": 1}
+        workdir = self.workdir
 
         if isinstance(command, str):
             # to activate bash and the python environment
@@ -153,18 +164,16 @@ class DockerManager:
                 "errors": errors,
                 "exit_code": exit_code}
 
-    def shutdown_container(self):
+    def shutdown(self):
         """stop then remove the running conrainer"""
-        self.container.remove(force=True)
-
+        if self.up:
+            self.container.remove(force=True)
+            self.up = False
 
 # # test
 # if __name__ == "__main__":
 #     try:
 #         manager = DockerManager('swebench/sweb.eval.x86_64.django_1776_django-11603:latest', "/testbed")
-#         regex = '(?<!class\\s)(?<!def\\s)allow_distinct'
-#         print(manager.exec_command(
-#                     f"cat {shlex.quote('/testbed/tests/aggregation_regress/tests.py')} "
-#                     f"| sed -n '{1507},{1507}p' | grep -P {shlex.quote(regex)}"))
+#         print(manager.exec_command("sleep 10"))
 #     finally:
-#         manager.shutdown_container()
+#         manager.shutdown()
