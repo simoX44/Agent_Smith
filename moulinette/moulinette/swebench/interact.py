@@ -10,6 +10,22 @@ from pathlib import Path
 from typing import List, Optional, Union
 
 from swebench.harness.utils import load_swebench_dataset
+import io
+import tarfile
+
+def copy_to_container(container, src: Path, dst: Path):
+    """Copy a file into a container, giving it to root so it works with rootless Docker."""
+    def _reset_owner(ti: tarfile.TarInfo) -> tarfile.TarInfo:
+        ti.uid = ti.gid = 0
+        ti.uname = ti.gname = "root"
+        return ti
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as tar:
+        tar.add(src, arcname=dst.name, filter=_reset_owner)
+
+    container.exec_run(f"mkdir -p {dst.parent}")
+    container.put_archive(str(dst.parent), buf.getvalue())
 
 
 def get_system_arch() -> str:
@@ -47,7 +63,7 @@ EXAM_POOL = SEED_POOL + [
 ]
 
 from swebench.harness.test_spec.test_spec import make_test_spec
-from swebench.harness.docker_utils import copy_to_container, exec_run_with_timeout
+from swebench.harness.docker_utils import exec_run_with_timeout
 from swebench.harness.constants import (
     DOCKER_PATCH,
     DOCKER_WORKDIR,
