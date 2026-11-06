@@ -11,7 +11,7 @@ def main():
                       api_keys=api_keys,
                       args=args)
     agent.run_task_from_file(task_file=args.task_file, output_file=args.output)
-
+    agent.stop()  # Ensure the sandbox is stopped after execution
 
 if __name__ == "__main__":
     try:

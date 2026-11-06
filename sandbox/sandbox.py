@@ -672,4 +672,47 @@ class Sandbox:
                 "Use print() to make their results visible in observations.",
             ])
 
-        return "\n".join(sections)
+        return "\n".join(sections)    
+
+    @staticmethod
+    def format_tool(tool: dict) -> str:
+        """Return a human-readable description of a tool and its arguments."""
+        def _type_name(prop: dict) -> str:
+                """Return a human-readable type name for a JSON schema property."""
+                t = prop.get("type", "any")
+                if t == "array":
+                    return f"list[{_type_name(prop.get('items', {}))}]"
+                if "enum" in prop:
+                    return "Literal[" + ", ".join(repr(v) for v in prop["enum"]) + "]"
+                return {"string": "str", "integer": "int", "number": "float",
+                        "boolean": "bool", "object": "dict", "null": "None"}.get(t, t)
+        schema = tool.get("inputSchema", tool.get("input_schema", {}))
+        props = schema.get("properties", {})
+        required = set(schema.get("required", []))
+
+        params = []
+        for name, prop in props.items():
+            text = f"{name}: {_type_name(prop)}"
+            if name not in required:
+                text += " = ..."
+            params.append(text)
+
+        desc = " ".join((tool.get("description") or "").split())
+        lines = [f"- {tool['name']}({', '.join(params)}): {desc}"]
+        for name, prop in props.items():
+            if prop.get("description"):
+                lines.append(f"    {name}: {' '.join(prop['description'].split())}")
+        return "\n".join(lines)
+
+    def get_mcp_tools(self) -> str:
+        """Return a human-readable description of all available MCP tools."""
+        if not self.started:
+            raise RuntimeError("Sandbox is not started.")
+
+        if not self.tools:
+            return "No MCP tools are available."
+
+        lines = ["Tools:"]
+        for tool in self.tools:
+            lines.append(self.format_tool(tool))
+        return "\n".join(lines)

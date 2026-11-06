@@ -42,14 +42,13 @@ class Args(BaseModel):
 
 
 class ServerArgs(BaseModel):
-    task_file: str = Field(..., description="Path to task.json")
+    task_file: str | None = Field(..., description="Path to task.json")
     transport: str = Field(..., description="Path to write solution.json")
     host: str = Field(..., description="Host of the MCP Server")
     port: int = Field(..., description="Port of the MCP Server")
 
     @model_validator(mode="after")
     def validate(self) -> Self:
-        is_empty(self.task_file, "Task file path cannot be empty.")
         is_empty(self.transport, "Transport cannot be empty.")
         is_empty(self.host, "Host cannot be empty.")
 
@@ -74,7 +73,8 @@ class ServerArgs(BaseModel):
             )
 
         # 4. Validate JSON file separately so JSON errors don't get mislabelled
-        load_task(self.task_file)
+        if self.task_file:
+            load_task(self.task_file)
 
         return self
 
@@ -111,7 +111,7 @@ def get_server_args() -> ServerArgs:
 
     parser = argparse.ArgumentParser(description="MBPP MCP server")
 
-    parser.add_argument("--task-file", required=True,
+    parser.add_argument("--task-file", default=None,
                         help="Path to task.json")
     parser.add_argument("--transport", default="stdio",
                         help="Transport method for the server (stdio or http)")
