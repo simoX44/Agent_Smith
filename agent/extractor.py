@@ -67,7 +67,7 @@ def extract_hermes(text: str) -> dict[str, str]:
 def extract_python(text: str) -> str:
     """Extract pure python code from text"""
 
-    pattern = r"\`\`\`(?:python|py|)([\s\S]*?)\`\`\`"
+    pattern = r"\`\`\`(?:python|py)([\s\S]*?)\`\`\`"
 
     matches = re.findall(pattern, text)
     error = ""
