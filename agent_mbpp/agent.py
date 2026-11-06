@@ -4,50 +4,125 @@ from agent_mbpp.llm import LLM, LLMResult
 from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent_mbpp.parsing import load_task, Args
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
-from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP
-from agent_mbpp.error import SandboxError
+from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
+from agent_mbpp.error import AgentError
 from typing import List, Optional
-
 
 # ANSI Color Codes
 RED = "\033[91m"
 GREEN = "\033[92m"
 YELLOW = "\033[93m"
 BLUE = "\033[94m"
+MAGENTA = "\033[95m"
 RESET = "\033[0m"
+
+MAX_ITERATIONS = 10
+MAX_INPUT_TOKENS = 6000
+MAX_OUTPUT_TOKENS = 1500
+TASK_TIMEOUT_SECONDS = 120
 
 
 class MBPPAgent:
-    def __init__(self,
-                 model_name: str,
-                 provider_url: str,
-                 api_keys: dict,
-                 args: Optional[Args] = None):
-        self.llm: LLM = LLM(model_name=model_name,
-                            provider_url=provider_url,
-                            api_keys=api_keys)
-        self.user_context: str = ""
+    def __init__(
+        self,
+        model_name: str,
+        provider_url: str,
+        api_keys: dict,
+        args: Optional[Args] = None,
+    ):
+        self.llm: LLM = LLM(
+            model_name=model_name, provider_url=provider_url, api_keys=api_keys
+        )
+        self.input_tokens_used: int = 0
+        self.output_tokens_used: int = 0
         self.step_counter: int = 0
         self.steps: List[StepMetrics] = []
         self.args: Args = args
         self.sanbox = self._init_sandbox()
 
-    def _init_sandbox(self) -> Sandbox:
-        # try:
-        print(f"{BLUE}Initializing Sandbox...{RESET}")
-        conf = SandboxConfig()
-        sandbox = Sandbox(
-            config=conf,
-            mcp_stdio=self.args.mcp_stdio if self.args else None,
-            mcp_server=self.args.mcp_server if self.args else None)
-        sandbox.start()
-        return sandbox
-        # except Exception as e:
-        #     raise SandboxError(f"Failed to initialize Sandbox. Error: {e}")
+    def stop(self) -> None:
+        """Stop the sandbox and clean up resources."""
+        if self.sanbox:
+            self.sanbox.close()
+            print(f"{BLUE}Sandbox stopped.{RESET}")
 
-    def run_task_from_file(self,
-                           task_file: str,
-                           output_file: str) -> SolutionOutput:
+    def run(self, task: MBPPTaskInput) -> SolutionOutput:
+        """Run the MBPP agent on a given task."""
+        try:
+            # Prepare the messages for the LLM
+            system_prompt = self._build_system_prompt()
+            initial_user_context = self._build_user_context(task)
+            user_context = initial_user_context
+
+            for _ in range(MAX_ITERATIONS):
+                messages = [
+                    {
+                        "role": "system",
+                        "content": system_prompt},
+                    {
+                        "role": "user",
+                        "content": user_context},
+                ]
+
+                # Generate a solution using the LLM
+                print(f"\n\n{RED}======================================={RESET}")
+                print(f"{MAGENTA}USER CONTEXT:\n{user_context}{RESET}")
+
+                llm_response: LLMResult = self.llm.send_request(
+                    messages=messages,
+                    max_tokens=self._allowed_token_limit()
+                    )
+                self._update_tokens_used(llm_response)
+                print(f"{BLUE}LLM Response:\n{llm_response}{RESET}")
+
+                code = self.extract_code(llm_response.content)
+                print(f"\n{YELLOW}Extracted Code:\n{code}{RESET}")
+
+                result: SandboxResult = self.sanbox.run(code)
+                print(f"\n{GREEN}Sandbox Result:\n{result}{RESET}")
+                print(f"{RED}============================================{RESET}")
+
+                self._update_steps(code, llm_response, result)
+                user_context = self._update_user_context(llm_response,
+                                                         result,
+                                                         initial_user_context)
+                if result.final_answer:
+                    break
+
+            # print(f"{GREEN} {self.steps}{RESET}")
+
+            solution = SolutionOutput(
+                task_id=str(task.task_id),
+                benchmark="mbpp",
+                success=True,
+                solution=result.stdout.strip(),
+                system_prompt=SYSTEM_PROMPT_MBPP,
+                iterations=len(self.steps),
+                total_requests=sum([step.retries + 1 for step in self.steps]),
+                total_input_tokens=sum([step.input_tokens for step in self.steps]),
+                total_output_tokens=sum([step.output_tokens for step in self.steps]),
+                total_time_seconds=sum([(step.request_time_ms/1000) for step in self.steps]),
+                steps=self.steps,
+            )
+
+            return solution
+        except Exception as e:
+            print(f"{RED}Error during task execution: {e}{RESET}")
+            return SolutionOutput(
+                task_id=str(task.task_id),
+                benchmark="mbpp",
+                success=False,
+                solution="",
+                system_prompt=SYSTEM_PROMPT_MBPP,
+                iterations=len(self.steps),
+                total_requests=sum([step.retries + 1 for step in self.steps]),
+                total_input_tokens=sum([step.input_tokens for step in self.steps]),
+                total_output_tokens=sum([step.output_tokens for step in self.steps]),
+                total_time_seconds=sum([step.request_time_ms for step in self.steps]),
+                steps=self.steps,
+                error=str(e))
+
+    def run_task_from_file(self, task_file: str, output_file: str) -> SolutionOutput:
         """Run the MBPP agent on a task loaded from a JSON file."""
         task: MBPPTaskInput = load_task(task_file)
         print(f"Loaded task: {task.task_id}")
@@ -58,17 +133,65 @@ class MBPPAgent:
             print(f"solution has been put in {output_file}")
         return solution
 
-    def _init_user_context(self, task: MBPPTaskInput) -> None:
-        tests = "\n".join(task.test_list)
-        self.user_context = (
-            f"{task.task_definition}\n\n"
-            f"Function Signature: {task.function_definition}\n\n")
-            # f"Your solution must pass these tests:\n{tests}")
+    def _allowed_token_limit(self) -> int:
+        """Calculate the maximum tokens allowed for the LLM request."""
+        res = MAX_OUTPUT_TOKENS - self.output_tokens_used
+        print(f"{YELLOW}Allowed token limit for LLM request: {res}{RESET}")
+        if res <= 0:
+            raise AgentError(
+                f"Input token limit exceeded: {self.output_tokens_used}/{MAX_OUTPUT_TOKENS}"
+            )
+        return res
 
-    def update_steps(self,
-                     code: str,
-                     model_response: LLMResult,
-                     sandbox_result: SandboxResult) -> None:
+    def _update_tokens_used(self, llm_result: LLMResult) -> None:
+        self.input_tokens_used += llm_result.input_tokens
+        self.output_tokens_used += llm_result.output_tokens
+        if (self.input_tokens_used > MAX_INPUT_TOKENS
+                or self.output_tokens_used > MAX_OUTPUT_TOKENS):
+            raise AgentError(
+                f"Token limit exceeded:"
+                f"Input tokens used: {self.input_tokens_used}/{MAX_INPUT_TOKENS}, "
+                f"Output tokens used: {self.output_tokens_used}/{MAX_OUTPUT_TOKENS}"
+            )
+
+    def _build_user_context(self, task: MBPPTaskInput) -> str:
+        tests = "\n".join(task.test_list)
+        user_context = (
+            f"Task Difinition: {task.task_definition}\n\n"
+            f"Function Signature: {task.function_definition}\n\n"
+            f"Tests:\n{tests}"
+        )
+        print(f"{YELLOW}Initialized user context:\n{user_context}{RESET}")
+        return user_context
+
+    def _update_user_context(self,
+                             llm_response: LLMResult,
+                             result: SandboxResult,
+                             user_context: str) -> None:
+        # observation = (f"stdout: {result.stdout}\nstderr: {result.stderr}")
+        # if result.error:
+        #     observation += f"\nerror: {result.error}"
+        new_context = (
+            f"{user_context}"
+            f"\n\nAssisstant = {llm_response.content}"
+            f"\n\nObservation = {str(result)}")
+        return new_context
+        # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
+
+    def _build_system_prompt(self) -> str:
+        tmp = (f"{SYSTEM_PROMPT_MBPP}\n\n"
+               f"{self.sanbox.get_mcp_tools()}\n\n"
+               f"{RULES_MBPP}\n\n"
+               f"{EXAMPLE_MBPP}")
+        print(f"{YELLOW}Initialized system prompt:\n{tmp}{RESET}")
+        return tmp
+
+    def _update_steps(
+            self,
+            code: str,
+            model_response: LLMResult,
+            sandbox_result: SandboxResult) -> None:
+        """Update the steps list with the latest step metrics."""
         self.step_counter += 1
         step = StepMetrics(
             step=self.step_counter,
@@ -78,73 +201,27 @@ class MBPPAgent:
             api_url=self.llm.provider_url,
             model_name=self.llm.model_name,
             llm_output=model_response.content,
-            sandbox_input=code,
-            sandbox_output=sandbox_result.stdout,
-            retries=0
+            sandbox_input=code if code else "",
+            sandbox_output=str(sandbox_result),
+            retries=model_response.retries,
         )
         self.steps.append(step)
 
-    def _update_user_context(self,
-                             code: str,
-                             result: SandboxResult) -> None:
-        new_context = (
-            f"{self.user_context}"
-            f"\n\nCode Extracted: {code}"
-            f"\n\nSandbox Output: {str(result)}"
+    def _init_sandbox(self) -> Sandbox:
+        # try:
+        print(f"{BLUE}Initializing Sandbox...{RESET}")
+        conf = SandboxConfig()
+        sandbox = Sandbox(
+            config=conf,
+            mcp_stdio=self.args.mcp_stdio if self.args else None,
+            mcp_server=self.args.mcp_server if self.args else None,
         )
-        self.user_context = new_context
-        # print(f"{YELLOW}UPDATED PROMPT: \n{self.user_context}{RESET}")
+        sandbox.start()
+        return sandbox
+        # except Exception as e:
+        #     raise SandboxError(f"Failed to initialize Sandbox. Error: {e}")
 
     @staticmethod
     def extract_code(text: str) -> str:
         match = re.search(r"```(?:py|python)?\s*\n(.*?)\n?```", text, re.DOTALL)
         return match.group(1).strip() if match else None
-
-    def run(self, task: MBPPTaskInput) -> SolutionOutput:
-        """Run the MBPP agent on a given task."""
-        # Prepare the messages for the LLM
-        self._init_user_context(task)
-        # print(f"SYSTEM: {YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.sanbox.get_manual()}{RESET}")
-        # print(f"USER: {YELLOW}{SYSTEM_PROMPT_MBPP}\n\n{self.user_context}{RESET}")
-        i = 0
-        for n in range(10):
-            messages = [
-                {"role": "system",
-                 "content": SYSTEM_PROMPT_MBPP},
-                {"role": "user",
-                 "content": self.user_context},
-            ]
-
-            # Generate a solution using the LLM
-            llm_response: LLMResult = self.llm.send_request(messages, 2000)
-            # print(f"\nLLM Result: {llm_response}")
-            code = self.extract_code(llm_response.content)
-            # print(f"\nCode Extracted: {code}")
-            result: SandboxResult = self.sanbox.run(code)
-            # print(f"\nSandbox Result{result}")
-            self.update_steps(code, llm_response, result)
-            self._update_user_context(code, result)
-            if result.final_answer:
-                i = n
-                break
-
-        # print(f"{GREEN} {self.steps}{RESET}")
-
-        solution = SolutionOutput(
-            task_id=str(task.task_id),
-            benchmark="mbpp",
-            success=True,
-            solution=result.stdout.strip(),
-            system_prompt=SYSTEM_PROMPT_MBPP,
-            iterations=i,
-            total_requests=i,
-            total_input_tokens=sum([step.input_tokens for
-                                    step in self.steps]),
-            total_output_tokens=sum([step.output_tokens for
-                                     step in self.steps]),
-            total_time_seconds=sum([step.request_time_ms for
-                                    step in self.steps]),
-            steps=self.steps
-        )
-
-        return solution

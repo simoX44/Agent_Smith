@@ -1,94 +1,192 @@
-from fastmcp import FastMCP
-from typing import Dict, Any
-from agent.docker_manager import DockerManager
-from agent_mbpp.models import MBPPTaskInput
-from agent_mbpp.error import AgentError
 import asyncio
+import ast
 import sys
 import textwrap
-from agent_mbpp.parsing import get_server_args, ServerArgs, load_task
+import os
+
+from fastmcp import FastMCP
+
+from agent.docker_manager import DockerManager
+from agent_mbpp.error import AgentError
+from agent_mbpp.models import MBPPTaskInput
+from agent_mbpp.parsing import ServerArgs, get_server_args, load_task
 
 mcp = FastMCP("Agent Smith: MBPP Tools")
 
+RED = "\033[91m"
+RESET = "\033[0m"
+
+TEST_TIMEOUT_SECONDS = 10
+TIMEOUT_EXIT_CODE = 124
+MAX_OUTPUT_CHARS = 600
+TRACEBACK_TAIL_LINES = 6
+
+
+def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
+    """Cut text to `limit` characters and say so."""
+    if len(text) <= limit:
+        return text
+    return text[:limit] + "\n... (truncated)"
+
+
+def _tail(text: str, lines: int = TRACEBACK_TAIL_LINES) -> str:
+    """Keep the last lines of a traceback, where the error message is."""
+    return "\n".join(text.strip().splitlines()[-lines:])
+
 
 class MBPPTools:
-    def __init__(self, task: MBPPTaskInput = None) -> None:
+    """MCP tools for checking an MBPP solution inside a Docker container."""
+
+    def __init__(self, task: MBPPTaskInput | None = None) -> None:
         self.task = task
+        self.container = DockerManager(
+            docker_image="python:3.11-slim",
+            workdir="/",
+            name="mbpp_tools_container",
+        )
         self.register_tools()
 
-    def register_tools(self):
+    def _build_script(self, code: str, test: str) -> str:
+        """Join the test imports, the solution and one test case."""
+        imports = "\n".join(self.task.test_imports) if self.task and self.task.test_imports else ""
+        parts = [
+            imports,
+            textwrap.dedent(code).strip("\n"),
+            textwrap.dedent(test).strip("\n"),
+        ]
+        return "\n\n".join(p for p in parts if p) + "\n"
+
+    def _check(self, code: str, test_list: list[str]) -> str:
+        """Return a PASSED/FAILED verdict string for the given solution."""
+        if test_list is None or not test_list:
+            return "FAILED: no test_list provided."
+        if not code or not code.strip():
+            return "FAILED: no code provided."
+
+        try:
+            ast.parse(textwrap.dedent(code))
+        except SyntaxError as e:
+            detail = (e.text or "").strip()
+            return _truncate(
+                f"FAILED: SyntaxError line {e.lineno}: {e.msg}\n{detail}"
+            )
+
+        for test in test_list:
+            script = self._build_script(code, test)
+            res = self.container.exec_command(
+                ["timeout", str(TEST_TIMEOUT_SECONDS), "python", "-c", script]
+            )
+            exit_code = res.get("exit_code", 0)
+
+            if exit_code == TIMEOUT_EXIT_CODE:
+                return (
+                    f"FAILED: timed out after {TEST_TIMEOUT_SECONDS}s "
+                    f"on test `{test}`"
+                )
+            if exit_code != 0:
+                error = res.get("errors", "") or res.get("output", "")
+                return _truncate(f"FAILED: test `{test}`\n{_tail(error)}")
+
+        return f"PASSED: all {len(test_list)} tests passed."
+
+    def register_tools(self) -> None:
+        """Register the tools with FastMCP."""
 
         @mcp.tool()
-        def run_tests(code: str) -> Dict[str, bool | str]:
-            """Run the provided code against the test cases in the task.
+        def run_tests(code: str,
+                      test_list: list[str] | None = None
+                      ) -> dict[str, str | bool]:
+            """Run a solution against the task's test cases.
+
             Args:
-                code (str): The code to be tested.
+                code: Complete Python source of the solution (the function
+                    only, without test code).
+                test_list: Optional list of test cases to run. If None, use the task's
+                    default test_list.
+
             Returns:
-                Dict[str, str]: A dictionary containing the status and output of the test results.
+                A string starting with PASSED or FAILED. On failure it shows
+                the first failing test and the end of its error message.
             """
+            try:
+                if test_list is None or not test_list:
+                    if self.task is None or not self.task.test_list:
+                        return {
+                            "success": False,
+                            "output": (
+                                "FAILED: no tests are provided. "
+                                "You must use test_list argument to specify tests. "
+                                "Example: run_tests(code=src, test_list=[\"assert add(1, 2) == 3\"]")}
+                    else:
+                        tests = self.task.test_list
+                else:
+                    tests = test_list
+                result = self._check(code, tests)
+                if result.startswith("PASSED"):
+                    return {"success": True, "output": result}
+                else:
+                    return {"success": False, "output": result}
+            except Exception as e:
+                return {"success": False,
+                        "output": _truncate(f"FAILED: tool error: {e}")}
 
-            print(f"\nRunning tests for code:\n{code}", file=sys.stderr)
-            container = DockerManager("python:3.11-slim", "/",
-                                      name="mbpp_tools_container")
-            fixed_code = textwrap.indent(code, "    ")
-            status = True
-            for test in self.task.test_list:
-                block = f"""
-    try:
-        {fixed_code}
-        {test}
-        print("PASS")
-    except Exception as e:
-        print("FAIL")
-        raise
-    """
-                # print(f"BLOCK:\n{block}", file=sys.stderr)
-                res = container.exec_command(['python', '-c', block])
-                # print(res, file=sys.stderr)
-                if "FAIL" in res.get("output", ""):
-                    status = False
-                    break
-            container.shutdown_container()
-            if status is True:
-                return {"success": status, "output": "All tests passed."}
-            else:
-                return {"success": status, "output": f"{str(res)}"}
-
-    def hello_world(self) -> str:
-        """Return a simple greeting."""
-        return "Hello, World!"
+    def stop(self) -> None:
+        """Shut down the Docker container."""
+        self.container.shutdown_container()
 
 
-def main():
-    args: ServerArgs = get_server_args()
-
-    task = load_task(args.task_file)
-    # print(f"Loaded task: {task.model_dump_json(indent=2)}", file=sys.stderr)
-    MBPPTools(task)
+# def test() -> None:
+#     """Run the MBPPTools in a standalone mode for testing."""
+#     tools = MBPPTools()
 #     code = """
-# def test_duplicate(arraynums):
-#     seen = set()
-#     for n in arraynums:
-#         if n in seen:
-#             return True
-#         seen.add(n)
-#     return False
+# def find_Element(arr, ranges, rotations, index):
+#     for i in range(rotations):
+#         r = i % len(ranges)
+#         start, end = ranges[r]
+#         sub = arr[start:end+1]
+#         arr = list(arr)
+#         arr[start:end+1] = sub[1:] + sub[:1]
+#     return arr[index]
 # """
-#     result = tools.run_tests(code)  # Example code to run tests
-#     print(f"Test result: {result}", file=sys.stderr)
+#     tests = [
+#         "assert find_Element([1,2,3,4,5],[[0,2],[0,3]],2,1) == 3",
+#         "assert find_Element([1,2,3,4],[[0,1],[0,2]],1,2) == 3",
+#         "assert find_Element([1,2,3,4,5,6],[[0,1],[0,2]],1,1) == 1"]
+#     result = tools._check(code, tests)
+#     print(result)
+#     tools.stop()
 
-    if args.transport == "http":
-        # IN FastMCP HTTP == STREAMABLE-HTTP
-        mcp.run(transport="http",
+
+def main() -> None:
+    args: ServerArgs = get_server_args()
+    if args.task_file:
+        print(f"Loading task from {args.task_file}...")
+        task = load_task(args.task_file)
+        tools = MBPPTools(task)
+    else:
+        tools = MBPPTools()
+
+    try:
+        if args.transport == "http":
+            mcp.run(
+                transport="http",
                 host=args.host,
                 port=args.port,
-                show_banner=False)
-    else:
-        mcp.run(show_banner=False)
+                show_banner=False,
+            )
+        else:
+            mcp.run(show_banner=False)
+    except KeyboardInterrupt:
+        print(f"{RED}Shutting down MBPP Tools...{RESET}", file=sys.stderr)
+    finally:
+        tools.stop()
+        if args.transport == "stdio":
+            os._exit(0)  # Exit immediately for stdio transport
 
 
 if __name__ == "__main__":
     try:
+        # test()
         main()
     except AgentError as e:
         print(f"AgentError: {e}", file=sys.stderr)
