@@ -498,22 +498,20 @@ class Sandbox:
         # Route Python import statements through the allowlist.
         safe_builtins["__import__"] = make_safe_import(self.config.authorized_imports)
         
+        safe_globals: dict[str, Any] = {
+            "__builtins__": safe_builtins,
+        }
+
         # Ordinary except Exception blocks must not swallow submission.
         completion_signal = type(
             "_FinalAnswerException",
             (BaseException,),
             {},
         )
-
-        safe_globals: dict[str, Any] = {
-            "__builtins__": safe_builtins,
-        }
-
         answer_state = {
             "submitted": False,
             "answer": None,
         }
-
         answer_globals = {
             "__builtins__": safe_builtins,
             "_FinalAnswerException": completion_signal,
@@ -594,6 +592,7 @@ class Sandbox:
                 type=getattr(e, "original_type", type(e).__name__),
                 message=str(e),
                 tool_name=getattr(e, "tool_name", None),
+                
             ) 
 
         finally:
