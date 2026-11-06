@@ -1,29 +1,24 @@
-from agent import Args, DockerManager, parse_agent_args, parse_task_file
+from agent import Args, DockerManager, SWEBenchTaskInput, get_args, load_task
 from .swe_agent_loop import SWEBenchAgentLoop
-import dotenv
 
 
 def start():
-	args: Args = parse_agent_args(program_name="agent_swebench")
-	task = parse_task_file(args.task_file)
+    args: Args = get_args()
+    task: SWEBenchTaskInput = load_task(args.task_file, "swebench")
 
-	# pull the image now, so it won't take long to run the container later
-	DockerManager.pull_image(task.docker_image)
+    # pull the image now, so it won't take long to run the container later
+    DockerManager.pull_image(task.docker_image)
 
-	env_loaded = dotenv.load_dotenv(".env")
-	if not env_loaded:
-		raise FileNotFoundError("Error: No .env file found")
-
-	agent_loop = SWEBenchAgentLoop(args.model_name, args.provider_url)
-	agent_loop.run_task_from_file(args.task_file, args.output)
+    agent_loop = SWEBenchAgentLoop(args.model_name, args.provider_url)
+    agent_loop.run_task_from_file(args.task_file, args.output)
 
 
 
 if __name__ == "__main__":
 
-	# # commented during test, so we can clearly see errors
-	# try:
-	# 	start()
-	# except Exception as e:
-	# 	print(f"\n{e}")
-	start()
+    # # commented during test, so we can clearly see errors
+    # try:
+    # 	start()
+    # except Exception as e:
+    # 	print(f"\n{e}")
+    start()
