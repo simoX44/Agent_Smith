@@ -10,6 +10,8 @@ build/
 
 # Environment
 .env
+out.json
+
 
 # Evaluation outputs (auto-generated)
 evaluations/
