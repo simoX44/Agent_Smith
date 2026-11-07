@@ -20,6 +20,8 @@ class BoundedTextCapture(io.TextIOBase):
         remaining = self._capacity - self._written
 
         if remaining > 0:
+            # convert to bytes, replacing invalid characters with backslash escapes
+            # why? Because the 
             data = text[:remaining].encode(
                 "utf-8", errors="backslashreplace"
             )[:remaining]
