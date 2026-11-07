@@ -24,6 +24,11 @@ with exactly what the tool reported as successful.
 - No comments or docstrings in code.
 - if you see this string {'success': True, 'output': 'PASSED: all 2 tests passed.'} \
     in the Observation, call final_answer(solution=<your function>) with exactly what you tested.
+- Never spend more than 2 sentences reasoning in text. If you are unsure of the logic, \
+    write a Python snippet in your code block to print the analysis, \
+        let the sandbox do the math, and read the observation.
+- DONT THINK JUST FOLLOW THE EXAMPLE.
+- You are not responsible for creating tests, they are provided in the task. You only need to write the function that passes them.
 
 Workflow:
 1. Write a function that solves the task. inside as variable src = "<your function>".

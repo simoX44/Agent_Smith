@@ -1,9 +1,12 @@
-from openai import (OpenAI, RateLimitError, AuthenticationError,
-                    APIConnectionError, OpenAIError)
-from agent_mbpp.error import LLMError
-from agent_mbpp.models import LLMResult, LLMResultStatus
 import time
 import sys
+
+from openai import (
+    OpenAI, RateLimitError, AuthenticationError,
+    APIConnectionError, OpenAIError)
+
+from agent_mbpp.error import LLMError
+from agent_mbpp.models import LLMResult, LLMResultStatus
 
 RED = "\033[91m"
 GREEN = "\033[92m"

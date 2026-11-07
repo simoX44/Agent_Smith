@@ -87,7 +87,7 @@ class MBPPTools:
                 error = res.get("errors", "") or res.get("output", "")
                 return _truncate(f"FAILED: test `{test}`\n{_tail(error)}")
 
-        return f"PASSED: all {len(test_list)} tests passed."
+        return "PASSED: all tests passed."
 
     def register_tools(self) -> None:
         """Register the tools with FastMCP."""

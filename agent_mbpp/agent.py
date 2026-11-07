@@ -1,12 +1,14 @@
 import re
 import json
+
+from typing import List, Optional
+
 from agent_mbpp.llm import LLM, LLMResult
 from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent_mbpp.parsing import load_task, Args
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
 from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
 from agent_mbpp.error import AgentError
-from typing import List, Optional
 
 # ANSI Color Codes
 RED = "\033[91m"
@@ -175,6 +177,8 @@ class MBPPAgent:
             f"{user_context}"
             f"\n\nAssisstant = {llm_response.content}"
             f"\n\nObservation = {str(result)}")
+        if "'success': True" in str(result):
+            new_context += "\n\nDefine src and call final_answer(src) with the source code you just tested."
         return new_context
         # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
 
