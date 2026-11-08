@@ -19,7 +19,7 @@ Rules:
 to run_tests(code=src).
 - Call final_answer(src) only after you have SEEN "success": true.
 - Don't simulate the tests by hand. Running code is cheap, thinking is expensive.
-- DO NOT THINK OR ANALYZE THE TESTS. Just define the function and call run_tests(code=src).
+- DO NOT THINK OR ANALYZE THE TESTS OR CREATE YOUR OWN TESTS. Just define the function and call run_tests(code=src).
 - NO COMMENTS OR EXPLANATIONS OR DOCSTRINGS IN THE CODE. Just the function definition and return statement.
 - IF YOU DON'T KNOW HOW TO SOLVE THE TASK, CALL final_answer("") AND EXPLAIN WHY IN YOUR THOUGHT.
 """

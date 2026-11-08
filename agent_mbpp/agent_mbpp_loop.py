@@ -90,7 +90,7 @@ class MBPPAgent:
                 if extra.error:
                     user_context = self._update_user_context(
                         llm_response,
-                        "You define src=function code and call run_tests(code=src) to check it.",
+                        "You must define src=function code and call run_tests(code=src) to check it.",
                         initial_user_context)
                     continue
                 code = extra.result
