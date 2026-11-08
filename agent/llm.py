@@ -172,7 +172,7 @@ class LLM:
         print(f"{GREEN}LLM Completion )Response:\n{completion}{RESET}")
 
         choice = completion.choices[0]
-        content = choice.message.content
+        content = choice.message.content if choice.message.content else ""
         finish_reason = choice.finish_reason
         input_tokens = completion.usage.prompt_tokens
         output_tokens = completion.usage.completion_tokens
