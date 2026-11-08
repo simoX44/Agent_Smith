@@ -21,11 +21,10 @@ class LLMResult(BaseModel):
     content: str | None = Field(default=None)
     input_tokens: int = Field(default=0)
     output_tokens: int = Field(default=0)
+    retries: int = Field(default=0)
     request_time_ms: float
     finish_reason: str | None = Field(default=None)
     raw_error: str | None = None
-    retries: int = Field(default=0)
-    thought: str | None = Field(default=None)
 
 
 class MBPPTaskInput(BaseModel):
@@ -39,16 +38,16 @@ class MBPPTaskInput(BaseModel):
 
 
 class SWEBenchTaskInput(BaseModel):
-	"""Input for a SWE-bench task, provided by the moulinette.
-	Your agent receives this and must produce a git patch that fixes
-	the issue.
-	"""
-	instance_id: str
-	problem_statement: str
-	docker_image: str
-	eval_script: str
-	hints_text: str = Field(default="")
-	repo: str = Field(default="")
+    """Input for a SWE-bench task, provided by the moulinette.
+    Your agent receives this and must produce a git patch that fixes
+    the issue.
+    """
+    instance_id: str
+    problem_statement: str
+    docker_image: str
+    eval_script: str
+    hints_text: str = Field(default="")
+    repo: str = Field(default="")
 
 
 class StepMetrics(BaseModel):
