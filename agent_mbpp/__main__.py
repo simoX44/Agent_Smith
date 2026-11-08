@@ -1,6 +1,6 @@
-from .parsing import Args, get_args, get_api_keys
-from agent_mbpp.error import AgentError
-from agent_mbpp.agent import MBPPAgent
+from agent.parsing import Args, get_args, get_api_keys
+from agent.error import AgentError
+from agent_mbpp.agent_mbpp_loop import MBPPAgent
 
 
 def main():
