@@ -3,12 +3,13 @@ import json
 
 from typing import List, Optional
 
-from agent_mbpp.llm import LLM, LLMResult
-from agent_mbpp.models import MBPPTaskInput, SolutionOutput, StepMetrics
-from agent_mbpp.parsing import load_task, Args
+from agent import LLM, LLMResult
+from agent.models import MBPPTaskInput, SolutionOutput, StepMetrics
+from agent.parsing import load_task, Args
+from agent.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
+from agent.error import AgentError
+from agent.extractor import extract_python, ExtractorOutput
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
-from agent_mbpp.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
-from agent_mbpp.error import AgentError
 
 # ANSI Color Codes
 RED = "\033[91m"
@@ -33,7 +34,11 @@ class MBPPAgent:
         args: Optional[Args] = None,
     ):
         self.llm: LLM = LLM(
-            model_name=model_name, provider_url=provider_url, api_keys=api_keys
+            model_name=model_name,
+            provider_url=provider_url,
+            api_keys=api_keys,
+            max_input_tokens=MAX_INPUT_TOKENS,
+            max_output_tokens=MAX_OUTPUT_TOKENS
         )
         self.input_tokens_used: int = 0
         self.output_tokens_used: int = 0
@@ -67,22 +72,28 @@ class MBPPAgent:
                 ]
 
                 # Generate a solution using the LLM
-                print(f"\n\n{RED}======================================={RESET}")
+                print(f"\n\n{RED}====================================={RESET}")
                 print(f"{MAGENTA}USER CONTEXT:\n{user_context}{RESET}")
 
                 llm_response: LLMResult = self.llm.send_request(
                     messages=messages,
-                    max_tokens=self._allowed_token_limit()
-                    )
+                    max_tokens=None)
                 self._update_tokens_used(llm_response)
                 print(f"{BLUE}LLM Response:\n{llm_response}{RESET}")
 
-                code = self.extract_code(llm_response.content)
+                extra: ExtractorOutput = extract_python(llm_response.content)
+                if extra.error:
+                    user_context = self._update_user_context(
+                        llm_response,
+                        "NO CODE HAS BEEN PROVIDED",
+                        initial_user_context)
+                    continue
+                code = extra.result
                 print(f"\n{YELLOW}Extracted Code:\n{code}{RESET}")
 
                 result: SandboxResult = self.sanbox.run(code)
                 print(f"\n{GREEN}Sandbox Result:\n{result}{RESET}")
-                print(f"{RED}============================================{RESET}")
+                print(f"{RED}========================================={RESET}")
 
                 self._update_steps(code, llm_response, result)
                 user_context = self._update_user_context(llm_response,
@@ -126,7 +137,7 @@ class MBPPAgent:
 
     def run_task_from_file(self, task_file: str, output_file: str) -> SolutionOutput:
         """Run the MBPP agent on a task loaded from a JSON file."""
-        task: MBPPTaskInput = load_task(task_file)
+        task: MBPPTaskInput = load_task(task_file, "mbpp")
         print(f"Loaded task: {task.task_id}")
         solution: SolutionOutput = self.run(task)
         # # Write the solution to the output JSON file
@@ -163,7 +174,6 @@ class MBPPAgent:
             f"Function Signature: {task.function_definition}\n\n"
             f"Tests:\n{tests}"
         )
-        print(f"{YELLOW}Initialized user context:\n{user_context}{RESET}")
         return user_context
 
     def _update_user_context(self,
@@ -176,7 +186,8 @@ class MBPPAgent:
         new_context = (
             f"{user_context}"
             f"\n\nAssisstant = {llm_response.content}"
-            f"\n\nObservation = {str(result)}")
+            f"\n\nObservation = {str(result)}"
+            f"You must find the answer in {self._allowed_token_limit()} tokens or less.")
         if "'success': True" in str(result):
             new_context += "\n\nDefine src and call final_answer(src) with the source code you just tested."
         return new_context
@@ -185,8 +196,9 @@ class MBPPAgent:
     def _build_system_prompt(self) -> str:
         tmp = (f"{SYSTEM_PROMPT_MBPP}\n\n"
                f"{self.sanbox.get_mcp_tools()}\n\n"
+               f"{EXAMPLE_MBPP}\n\n"
                f"{RULES_MBPP}\n\n"
-               f"{EXAMPLE_MBPP}")
+               "You must follow the rules and use the tools provided.")
         print(f"{YELLOW}Initialized system prompt:\n{tmp}{RESET}")
         return tmp
 
@@ -224,8 +236,3 @@ class MBPPAgent:
         return sandbox
         # except Exception as e:
         #     raise SandboxError(f"Failed to initialize Sandbox. Error: {e}")
-
-    @staticmethod
-    def extract_code(text: str) -> str:
-        match = re.search(r"```(?:py|python)?\s*\n(.*?)\n?```", text, re.DOTALL)
-        return match.group(1).strip() if match else None
