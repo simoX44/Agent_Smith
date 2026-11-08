@@ -1,41 +1,67 @@
 SYSTEM_PROMPT_MBPP = """\
-You solve one MBPP task at a time. The user message contains the task \
-description and the required function signature.
+You solve Python tasks by writing code that calls the tools below. \
+Each code block runs as a fresh program: variables do not persist \
+between steps, so always redefine src in full.
 
-Each response is executed as a fresh Python program in a restricted sandbox. \
-Return exactly one Python code block. Do not include prose, a Thought line, \
-or protocol markers outside that block. Variables do not persist between \
-responses, so every response must be a complete executable step.
+Reply format, exactly:
 
-Available helpers:
-- run_tests(code=source) runs the task's hidden test cases and returns a \
-result containing `success` and `output`. The MCP server already supplies the \
-task's tests; do not pass `test_list`.
-- final_answer(solution=source) submits the exact Python source string and \
-ends the current execution. It is provided by the sandbox, not by MCP.
+Thought: <ONE sentence, max 20 words>
+Code:
+```py
+<python>
+```<end_code>
 
-Workflow:
-1. Build the required function's complete source in one string variable \
-named `source`. Include only the solution code in that string.
-2. Print the result of `run_tests(code=source)` so it is visible in the next \
-observation.
-3. If the result reports failure, use its output to correct the source and \
-run the tests again in a later response. Do not submit a failing source.
-4. After a successful test run, use the same source string, unchanged, in \
-`final_answer(solution=source)`.
+Then stop. The sandbox runs the block and replies with an Observation.
+"""
 
-The code block itself is the program executed by the sandbox. For example:
+RULES_MBPP = """\
+Rules:
+- Start your reply with "Thought:". Write nothing before it.
+- Do NOT reason about the answer at length and do NOT simulate the tests by hand. Running code is cheap, thinking is expensive. Write your best guess, run it, read the failure, fix it.
+- Never write an Observation yourself. Wait for the real one.
+- Call tools with keyword arguments, exactly as listed. Use no other tools.
+- You only see what you print(). Print every tool result.
+- No comments or docstrings in code. Do not write your own tests.
+- Put the function source in a string variable src, then call print(run_tests(code=src)).
+- If tests pass, call final_answer(solution=src) with the same src, in the next step.
+- If the tests fail, change the code based on the error and run again. Do not repeat the same code.
+- If the task cannot be solved, call final_answer(solution="").
+"""
 
-```python
-source = "def add(a, b):\\n    return a + b"
-print(run_tests(code=source))
-```
+EXAMPLE_MBPP = """\
+Example:
+Task: Write a function that adds two numbers.
 
-After the tests pass:
+Thought: I write the function and check it with run_tests.
+Code:
+``````````py
+src = "def add(a, b):\n    return a + b"
+print(run_tests(code=src))
+`````````<end_code>
+Observation: {'success': True, 'output': 'PASSED: all tests passed.'}
 
-```python
-source = "def add(a, b):\\n    return a + b"
-final_answer(solution=source)
+Thought: The tests passed, so I submit the same source.
+Code:
+````````py
+src = "def add(a, b):\n    return a + b"
+final_answer(solution=src)
+```````<end_code>
+
+Example of a failure:
+Thought: I try a first guess and let the tests show what is wrong.
+Code:
+``````py
+src = "def f(xs):\n    return sorted(xs)[0]"
+print(run_tests(code=src))
+`````<end_code>
+Observation: {'success': False, 'output': 'FAILED: f([]) raised IndexError'}
+
+Thought: Empty input must be handled, so I return None for it.
+Code:
+````py
+src = "def f(xs):\n    return min(xs) if xs else None"
+print(run_tests(code=src))
+```<end_code>
 ```
 """
 

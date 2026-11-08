@@ -3,10 +3,12 @@ import json
 import os
 import sys
 import ipaddress
+
 from pydantic import BaseModel, Field, model_validator
 from typing_extensions import Self
 from typing import List
 from dotenv import load_dotenv
+
 from agent.error import ParsingError
 from agent.models import MBPPTaskInput, SWEBenchTaskInput
 
@@ -144,7 +146,7 @@ def get_api_keys(provider_url: str) -> List[str]:
     env_var_name = ""
     for provider_name, api_url in providers.items():
         if api_url == provider_url:
-            env_var_name = f"API_KEY_{provider_name.upper()}"
+            env_var_name = f"{provider_name.upper()}_API_KEY"
             break
     if not env_var_name:
         raise ParsingError(f"Provider URL '{provider_url}' is not supported.")
