@@ -7,9 +7,8 @@ import os
 from fastmcp import FastMCP
 
 from agent.docker_manager import DockerManager
-from agent_mbpp.error import AgentError
-from agent_mbpp.models import MBPPTaskInput
-from agent_mbpp.parsing import ServerArgs, get_server_args, load_task
+from agent.models import MBPPTaskInput
+from agent.parsing import ServerArgs, get_server_args, load_task
 
 mcp = FastMCP("Agent Smith: MBPP Tools")
 
@@ -132,7 +131,8 @@ class MBPPTools:
 
     def stop(self) -> None:
         """Shut down the Docker container."""
-        self.container.shutdown_container()
+        if self.container:
+            self.container.shutdown()
 
 
 # def test() -> None:
@@ -161,7 +161,7 @@ def main() -> None:
     args: ServerArgs = get_server_args()
     if args.task_file:
         print(f"Loading task from {args.task_file}...")
-        task = load_task(args.task_file)
+        task = load_task(args.task_file, "mbpp")
         tools = MBPPTools(task)
     else:
         tools = MBPPTools()
@@ -188,7 +188,5 @@ if __name__ == "__main__":
     try:
         # test()
         main()
-    except AgentError as e:
-        print(f"AgentError: {e}", file=sys.stderr)
     except asyncio.exceptions.CancelledError:
         pass

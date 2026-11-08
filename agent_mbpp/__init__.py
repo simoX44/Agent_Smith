@@ -1,1 +1,1 @@
-from agent_mbpp.agent import MBPPAgent  # noqa
+from agent_mbpp.agent_mbpp_loop import MBPPAgent  # noqa
