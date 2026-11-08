@@ -21,7 +21,7 @@ def make_safe_import(authorized_imports: List[str]) -> Callable[..., ModuleType]
     def safe_import(
         name: str,
         globals: dict[str, Any] | None = None,
-        locals: Mapping[str, Any] | None = None,
+        locals: dict[str, Any] | None = None,
         fromlist: Sequence[str] = (),
         level: int = 0,
     ) -> ModuleType:
