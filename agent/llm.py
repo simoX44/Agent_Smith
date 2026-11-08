@@ -167,6 +167,7 @@ class LLM:
             max_tokens=self._get_max_tokens(max_tokens),
             reasoning_effort=reasoning,
             stop=stop,
+            timeout=10  # Set a timeout for the request
         )
         end = time.perf_counter()
         print(f"{GREEN}LLM Completion )Response:\n{completion}{RESET}")

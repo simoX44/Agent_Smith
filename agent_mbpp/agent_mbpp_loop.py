@@ -90,7 +90,7 @@ class MBPPAgent:
                 if extra.error:
                     user_context = self._update_user_context(
                         llm_response,
-                        "NO CODE HAS BEEN PROVIDED",
+                        "You define src=function code and call run_tests(code=src) to check it.",
                         initial_user_context)
                     continue
                 code = extra.result
@@ -194,13 +194,14 @@ class MBPPAgent:
         new_context = (
             f"{user_context}"
             f"\n\nAssisstant = {llm_response.content}"
-            f"\n\nObservation = {sandbox_output}"
-            "\n\nYou must find the answer in "
-            f"{self._allowed_token_limit()} tokens or less.")
+            f"\n\nObservation = {sandbox_output}")
 
         if "'success': True" in sandbox_output:
             new_context += ("\n\nDefine src with the source code "
                             "you just tested and call final_answer(src).")
+        else:
+            new_context += ("\n\nYou must fix the code and call "
+                            "run_tests(code=src) with the fixed code.")
         return new_context
         # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
 
