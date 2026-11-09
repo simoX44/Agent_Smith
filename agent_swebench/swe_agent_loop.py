@@ -120,8 +120,12 @@ class SWEBenchAgentLoop:
 
     def _update_crashed_step(self, index: int, model_response: LLMResult) -> None:
         """Add the step that crashed due to buggy model output"""
-        model_answer = model_response.thought if model_response.thought else ""
-        model_answer += model_response.content if model_response else ""
+        if model_response:
+            model_answer = model_response.thought if model_response.thought else ""
+            model_answer += model_response.content if model_response.content else ""
+        else:
+            model_answer = ""
+
         self.steps.append(
             StepMetrics(
                 step=index,
@@ -219,9 +223,11 @@ class SWEBenchAgentLoop:
             except Exception as e:
                 error = str(e)
                 break
-        
+
         # the last step the model did if it solved the task
         solution = observation.stdout if self.data.finished_task else ""
+        if not error and i == max_iterations:
+            error = "Reached the max_iterations"
 
         return SolutionOutput(
             task_id=task.instance_id,
