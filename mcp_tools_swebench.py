@@ -72,9 +72,13 @@ class SWEBenchServer:
         self._build_resource()
 
         self.transport = transport
-        self.eval_script = eval_script
         self.host = host
         self.port = port
+
+        if eval_script:
+            self.eval_script = self._build_eval_script(eval_script)
+        else:
+            self.eval_script = None
 
     def run_server(self) -> None:
         """
@@ -94,6 +98,29 @@ class SWEBenchServer:
                 self.server.run(show_banner=False)
         finally:
             self.shutdown_server()
+
+    def _build_eval_script(self, eval_script: str):
+        """
+        Format the eval_script to place the output
+        of the setup and teardown in /dev/null and only
+        show the actual runned tests
+        """
+        test_start = ": '>>>>> Start Test Output'"
+        test_end = ": '>>>>> End Test Output'"
+
+        if test_start not in eval_script or test_end not in eval_script:
+            return eval_script
+
+        setup, rest = eval_script.split(test_start, 1)
+        tests, teardown = rest.split(test_end, 1)
+
+        return (f"{{\n{setup}\n}} > /dev/null 2>&1\n"
+                "set +x\n"      # the script uses set -x: stop tracing commands
+                f"{tests.strip()} 2>&1\n"
+                "rc=$?\n"
+                f"{{\n{teardown}\n}} > /dev/null 2>&1\n"
+                "exit $rc"
+        )
 
     def _build_tools(self):
         """Build the tools that the server will procure to clients"""
@@ -155,47 +182,62 @@ class SWEBenchServer:
                     "(", *prune, ")", "-prune",
                     "-o", "-type", ftype, "-name", pattern, "-print"]
 
-
         ############# File system tools #############
         @self.server.tool
         def read_file(filepath: str, start_line: int, end_line: int) -> str:
-            """Read the content of a file. The output will be given in
-            the format:
-                    <line_number>: <line_content>
-                    <line_number>: <line_content>
-                    ...
-            each line is:
-                the number, a colon, one space, then the exact content;
-            this prefix is not part of the file; remove it when you copy text into edit_file
+            """Read lines start_line..end_line (inclusive, 1-based) of a source file.
+
+            USE WHEN: you already know the file AND the line number (from
+            search_code / search_function_or_class_definition_in_code) and
+            need to see the code before editing it.
+            DO NOT USE: to browse or "skim" a file, or to read test files.
+
+            LIMIT: read at most 60 lines per call. Center the range on the
+            line you found (e.g. found line 340 -> read 320..380).
+
+            Output, one line per file line:
+                <line_number>: <exact line content>
+            The "<line_number>: " prefix is NOT in the file. Remove it when
+            you copy text into edit_file's old_str.
             """
-            if "test" in filepath.removeprefix(self.workdir):
-                return output_to_str(
-                    "",
-                    "It is FORBIDEN for you to search/read and execute test files."
-                    " Only use run_test() tool which give you all necessary informations"
-                    " about the errors and expectations of the code output. Call run_test()",
-                    1)
             if start_line <= 0 or end_line <= 0:
                 return output_to_str(
                     "",
                     "Line need to be superior to 0",
                     1)
 
+            modified_end = False
+            if end_line - start_line > 60:
+                end_line = start_line + 60
+                modified_end = True
+
             # A pipe needs bash, so every value is quoted/cast before interpolation
             docker_output = self.manager.exec_command(
                 f"cat -n {shlex.quote(filepath)} | sed -n '{start_line},{end_line}p'",
                 workdir=os.path.dirname(filepath))
             docker_output["output"] = format_filesystem_output(docker_output["output"])
+            if modified_end:
+                docker_output["errors"] += ("Too much line to read. Max 60!\n"
+                                            "End line have been changed "
+                                            f"to {end_line}")
             return output_to_str(**docker_output)
 
         @self.server.tool
         def edit_file(filepath: str, old_str: str, new_str: str) -> str:
-            """
-            Replace an exact string in a file with a new string.
-            old_str must appear exactly once in the file.
-            Be careful about the whitespaces when using this tool.
-            Use triple quotes when using a multi-line string and single,
-            else you can use a single quote.
+            """Replace one exact block of text in a file. This is the ONLY way to change code.
+
+            USE WHEN: you have read the target lines with read_file in an
+            earlier step and know exactly what to change.
+
+            old_str: text copied from read_file output WITHOUT the
+                "<line_number>: " prefixes, with the exact indentation
+                (spaces). It must appear exactly once in the file; if not,
+                add 1-2 neighbouring lines to make it unique.
+            new_str: the replacement text, with correct indentation.
+            Use triple-quoted strings ('''...''') for multi-line text.
+
+            If it fails, re-read the lines with read_file and retry with
+            corrected old_str. Do not retry the same call unchanged.
             """
 
             # list form: no shell, each argument reaches python untouched
@@ -207,18 +249,15 @@ class SWEBenchServer:
 
         @self.server.tool
         def list_files(directory: str, pattern: str) -> str:
-            """List every files at all depth of a directory matching a
-            given pattern.
-            The pattern is the pattern of the filename, not the path.
-            Output of list_files can be very long if pattern is vague,
-            Try using it with precise directories, and prioritize
-            list_directories() when using vague regex.
-            """
+            """Find files by NAME (recursive) under directory.
 
-            if "test" in directory.removeprefix(self.workdir):
-                return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
-                                         " Only use run_test() tool which give you all necessary informations"
-                                         " about the errors and expectations of the code output. Call run_test()", 1)
+            USE WHEN: you know (part of) a file name but not where it is,
+            e.g. directory="/testbed/django/db", pattern="query*.py".
+            DO NOT USE: to search file contents (use search_code), or with
+            a broad pattern like "*.py" on /testbed (output is huge).
+
+            pattern: shell glob matched on the file name only, not the path.
+            """
 
             docker_output = self.manager.exec_command(
                 _find_cmd(directory, "f", pattern), workdir=directory
@@ -228,13 +267,15 @@ class SWEBenchServer:
 
         @self.server.tool
         def list_directories(directory: str, pattern: str) -> str:
-            """List all directories present at all depth of a directory
-             matching a given pattern."""
+            """Find directories by NAME (recursive) under directory.
 
-            if "test" in directory.removeprefix(self.workdir):
-                return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
-                                         " Only use run_test() tool which give you all necessary informations"
-                                         " about the errors and expectations of the code output. Call run_test()", 1)
+            USE WHEN: you need a rough idea of the package layout, e.g.
+            directory="/testbed", pattern="*" is too big; prefer a precise
+            pattern like pattern="forms" or a deeper directory.
+            Rarely needed: search_code usually finds the code faster.
+
+            pattern: shell glob matched on the directory name only.
+            """
 
             docker_output = self.manager.exec_command(
                 _find_cmd(directory, "d", pattern), workdir=directory
@@ -244,24 +285,49 @@ class SWEBenchServer:
         ############# Code search tools #############
         @self.server.tool
         def search_code(pattern: str, file_pattern: str) -> str:
-            """Search for a given pattern in the files matching the file_pattern.
-            This return the files and lines where the pattern is present.
-            The retunr format of the tool is:
-                file:line content"""
+            """Search file CONTENTS in the whole repository (grep -E). Your main exploration tool.
 
-            # -e protects patterns that start with "-"
+            USE WHEN: you look for an error message, a string, an attribute
+            or any text from the issue / failing test output.
+            Search specific, rare text (an exact error message, a unique
+            name), not common words, to keep the output small.
+
+            pattern: extended regex, e.g. "must be a positive integer".
+            file_pattern: glob on file names, usually "*.py".
+            Output: "file:line content" for each match. Then use read_file
+            around that line.
+            """
+
+            # --include match only filename (basename only)
+            # this don't work with directory search like path/to/*.py
+            # because it will compare path/to/*.py with hello.py which return false.
+            # So I split the file_pattern to
+            # get a name glob and a search directory
+
+            directory, _, name = file_pattern.rpartition("/")
+            directory.replace("/**", "").removesuffix("**")    # -r is already recursive
+            search_dir = os.path.join(self.workdir, directory)
+
             output = self.manager.exec_command(
-                ["grep", "-rnE", f"--include={file_pattern}", pattern, self.workdir]
+                ["grep", "-rnE", f"--include={name or '*.py'}", pattern, search_dir]
             )
             output["output"] = format_code_tools_output(output["output"])
+
+            if output["exit_code"] == 1:
+                output["output"] += f"\nNo match found for {pattern} in {file_pattern}"
             return output_to_str(**output)
 
         @self.server.tool
         def search_function_or_class_definition_in_code(name: str) -> str:
-            """Find the definition of a function or a class,
-            based on it's name only. This retuned the places where the
-            definition was found in the format:
-                file:line content"""
+            """Find where a Python function, method or class is DEFINED ("def name" / "class name").
+
+            USE WHEN: the issue or a traceback mentions a name and you need
+            its source. Fastest way to jump to the code to fix.
+
+            name: the bare name only, e.g. "get_prep_value" (no dots, no
+            parentheses, no module path).
+            Output: "file:line content". Then read_file around that line.
+            """
 
             # -E is needed for | and \s, \b avoids matching "foo" in "foobar"
             output = self.manager.exec_command(
@@ -273,20 +339,18 @@ class SWEBenchServer:
 
         @self.server.tool
         def find_references(name: str, filepath: str = "", line: int = 0) -> str:
-            """
-            Find all usages of a symbol (function, class or variable) in the
-            codebase. This return every place where the symbol is used, not it's
-            definition. Use search_function_or_class_definition_in_code() for
-            searching about the definition.
-            filepath and line (where the symbol is defined) are optional hints.
-            The return format is:
-                file:line content
-            """
+            """Find where a symbol is USED (called, imported, referenced), not where it is defined.
 
-            if "test" in filepath.removeprefix(self.workdir):
-                return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
-                                         " Only use run_test() tool which give you all necessary informations"
-                                         " about the errors and expectations of the code output. Call run_test()", 1)
+            USE WHEN: you changed (or plan to change) a function's behaviour
+            or signature and must check its callers.
+            DO NOT USE: to find the definition (use
+            search_function_or_class_definition_in_code).
+
+            name: bare symbol name, e.g. "_parse_header".
+            filepath: optional, limit the search to this one file.
+            line: optional, keep only matches on this line of filepath.
+            Output: "file:line content".
+            """
 
             # -w matches whole words only: "foo" won't match "foobar"
             # -F treats name as plain text, not a regex
@@ -314,30 +378,51 @@ class SWEBenchServer:
         ############# Execution tools #############
         @self.server.tool
         def run_tests() -> str:
+            """Run the official tests for this issue. The ONLY allowed way to test code.
+
+            USE WHEN:
+              1. At the start, to see which tests fail and why (error and
+                 traceback point you to the code to fix).
+              2. After each fix, to verify it.
+            Takes no arguments. Always call it as print(run_tests()).
+            Never write your own test scripts and never run tests through
+            run_command.
+
+            If all tests pass, your next and final step is exactly:
+                final_answer(get_patch())
             """
-            Execute the evaluation script.
-            This returns tells you if the code passed or not, and tell you
-            which tests didn't pass.
-            """
-            if self.eval_script:
-                docker_output = self.manager.exec_command(self.eval_script,
-                                                          max_bytes=2_000,
-                                                          timeout=100)
-                docker_output["output"] += ("\nIf all tests passed, use "
-                                            "final_answer(get_patch()) right now"
-                                            " in one step! Call literally 'final_answer(get_path())'!"
-                                            )
-                return output_to_str(**docker_output)
-            else:
+            if not self.eval_script:
                 return "No eval script found"
+
+            docker_output = self.manager.exec_command(
+                self.eval_script,
+                max_bytes=10_000,
+                timeout=100
+            )
+
+            lines = [i for i in docker_output["output"].splitlines() if not i.startswith("PASSED")]
+            docker_output["output"] = "\n".join(lines)
+
+            if docker_output["exit_code"] == 0:
+                docker_output["output"] += (
+                    "\n\nStatus: all tests passed.\n"
+                    "use final_answer(get_patch()) alone in one step."
+                    )
+            else:
+                docker_output["errors"] += (
+                    "\n\nStatus: Test failed.\n"
+                    "Read the errors failures, correct the code "
+                    "and run print(run_tests()) again."
+                    )
+            return output_to_str(**docker_output)
 
         @self.server.tool
         def get_patch() -> str:
-            """Retrieve the unified git diff of all changes made to the repository, depending on
-            the implementation.
-            Use this tool only inside final_answer() with this format:
-                final_answer(get_patch())
-            this avoid you to copy the patch and past it to final answer youself."""
+            """Return the git diff of your changes. Use it ONLY as: final_answer(get_patch())
+
+            USE WHEN: run_tests() passed. Call it inside final_answer in a
+            single step; never copy the patch text by hand.
+            """
             docker_output = self.manager.exec_command("git -c core.fileMode=false diff",
                                                              max_bytes=19_000,
                                                              timeout=100)
@@ -345,14 +430,23 @@ class SWEBenchServer:
 
         @self.server.tool
         def run_command(command: str, workdir: str) -> str:
-            """Execute a shell command in the specified working directory.
-            Returns the command’s stdout, stderr, and exit code."""
+            """Run a shell command in workdir. LAST RESORT tool.
+
+            USE ONLY WHEN no other tool can do it, e.g. checking a file's
+            size with "wc -l file.py" or "git status".
+            DO NOT USE for: reading files (cat/head/sed -> use read_file),
+            searching (grep/find -> use search_code / list_files), editing
+            files (sed -i, echo > -> use edit_file), running tests or python
+            scripts (-> use run_tests), installing packages, or starting
+            servers.
+            Returns stdout, stderr and exit code.
+            """
 
             if ("test" in workdir.removeprefix(self.workdir) or
                 any("test" in i for i in command.split("/testbed"))):
                 return output_to_str("", "It is FORBIDEN for you to search/read and execute test files."
-                                         " Only use run_test() tool which give you all necessary informations"
-                                         " about the errors and expectations of the code output. Call run_test()", 1)
+                                         " Only use run_tests(), which gives you all necessary information"
+                                         " about the errors and expectations of the code output. Call print(run_tests())", 1)
 
             docker_output = self.manager.exec_command(command, workdir=workdir)
             return output_to_str(**docker_output)
