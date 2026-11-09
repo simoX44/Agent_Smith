@@ -348,7 +348,7 @@ class MCPClient:
             except (pickle.PicklingError, TypeError, AttributeError):
                 return result.structured_content
 
-            return result.data 
+            return result.data
 
         # Generic fallback for MCP servers returning only content blocks.
         return [
