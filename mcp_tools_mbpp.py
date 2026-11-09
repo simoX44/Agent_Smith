@@ -129,7 +129,7 @@ class MBPPTools:
         @mcp.tool()
         def run_tests(code: str,
                       test_list: list[str] | None = None
-                      ) -> dict[str, str | bool]:
+                      ) -> str:
             """Run a solution against the task's test cases.
 
             Args:
@@ -142,27 +142,36 @@ class MBPPTools:
                 A string starting with PASSED or FAILED. On failure it shows
                 the first failing test and the end of its error message.
             """
+            no_task_msg = (
+                "FAILED: no tests are provided. "
+                "You must use test_list argument to specify tests. "
+                "Example: run_tests(code=src, "
+                "test_list=[\"assert add(1, 2) == 3\"]")
+
+            def _build_output_str(status: bool, result: str) -> str:
+                return str({"success": status, "output": result})
+
             try:
+                # Getting the tests
                 if test_list is None or not test_list:
                     if self.task is None or not self.task.test_list:
-                        return {
-                            "success": False,
-                            "output": (
-                                "FAILED: no tests are provided. "
-                                "You must use test_list argument to specify tests. "
-                                "Example: run_tests(code=src, test_list=[\"assert add(1, 2) == 3\"]")}
+                        return _build_output_str(False, no_task_msg)
                     else:
                         tests = self.task.test_list
                 else:
                     tests = test_list
+
+                # Running the tests
                 result = self._check(code, tests)
+
+                # Returning the result
                 if result.startswith("PASSED"):
-                    return {"success": True, "output": result}
+                    return _build_output_str(True, result)
                 else:
-                    return {"success": False, "output": result}
+                    return _build_output_str(False, result)
             except Exception as e:
-                return {"success": False,
-                        "output": _truncate(f"FAILED: tool error: {e}")}
+                msg = _truncate(f"FAILED: tool error: {e}")
+                return _build_output_str(False, msg)
 
     def stop(self) -> None:
         """Shut down the Docker container."""
