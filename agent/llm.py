@@ -27,7 +27,7 @@ class LLM:
         self.max_output_tokens = max_output_tokens
         # self.__test()
 
-    def rotate_api_key(self) -> None:
+    def rotate_api_key(self, error: str) -> None:
         """Rotate to the next API key in the list."""
 
         if self.api_keys:
@@ -37,7 +37,8 @@ class LLM:
         else:
             raise LLMError(
                 "All API keys have been exhausted or failed. "
-                "Please check your API keys."
+                "Please check your API keys.\n"
+                f"Last error: {error}"
             )
 
     def verify_token_limits(self, message: list[dict]):
@@ -64,7 +65,6 @@ class LLM:
         """Update the max output tokens limit"""
         self.max_output_tokens -= tokens_outputed
 
-
     def send_request(self, messages: list[dict],
                      reasoning: str | None = None) -> LLMResult:
         """Send a request to the LLM and handle errors.
@@ -85,8 +85,10 @@ class LLM:
                 completion = self.client.chat.completions.create(
                     model=self.model_name,
                     messages=messages,
-                    max_tokens=self.max_output_tokens,
+                    # limit the output tokens
+                    max_tokens=min(self.max_output_tokens, 2048),
                     reasoning_effort=reasoning,
+                    stop=["<end_code>"]
                 )
                 end = time.perf_counter()
 
@@ -103,10 +105,14 @@ class LLM:
                 input_tokens = completion.usage.prompt_tokens
                 output_tokens = completion.usage.completion_tokens
                 request_time_ms = end - start
-                if reasoning:
+                if reasoning and hasattr(choice.message, "reasoning"):
                     thought = choice.message.reasoning
                 else:
                     thought = None
+
+                if not content:
+                    print("empty response. Retrying...", file=sys.stderr)
+                    continue
 
                 self.update_max_output_tokens(output_tokens)
 
@@ -151,30 +157,36 @@ class LLM:
             except AuthenticationError as e:
                 print("Authentication failed with the api key.\n"
                       "Switching to next available key.")
-                self.rotate_api_key()
+                print(e.message)
+                self.rotate_api_key(e.message)
             
             except APIConnectionError as e:
                 print(f"Could not connect to OpenAI: {e.__cause__}\n"
                       "Trying next available key")
-                self.rotate_api_key()
-
-            except OpenAIError as e:
-                # Catch-all for any other OpenAI-specific error
-                print(f"An OpenAI error occurred: {e}\n"
-                      "Trying next available key")
-                self.rotate_api_key()
+                self.rotate_api_key(e.message)
 
             except RateLimitError as e:
                 print(f"Reached API key limit, switching to next "
                       "available key")
                 print("rate limit:  ", e.message)
-                self.rotate_api_key()
+                self.rotate_api_key(e.message)
 
             except APIStatusError as e:
                 print(f"API key problem error, switching to next "
                       "available key")
                 print("api status:  ", e.message)
-                self.rotate_api_key()
+                self.rotate_api_key(e.message)
+
+            except OpenAIError as e:
+                # Catch-all for any other OpenAI-specific error
+                print(f"An OpenAI error occurred: {e}\n"
+                      "Trying next available key")
+                self.rotate_api_key("Error with openai connection")
+
+            except KeyboardInterrupt:
+                raise LLMError("Model's generation have been interrupted")
+
+        raise LLMError(f"LLM didn't response after {max_retries} tries")
 
     @handle_openai_errors
     def __test(self) -> None:

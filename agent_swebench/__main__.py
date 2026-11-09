@@ -13,12 +13,9 @@ def start():
     agent_loop.run_task_from_file(args.task_file, args.output)
 
 
-
 if __name__ == "__main__":
 
-    # # commented during test, so we can clearly see errors
-    # try:
-    # 	start()
-    # except Exception as e:
-    # 	print(f"\n{e}")
-    start()
+    try:
+        start()
+    except Exception as e:
+        print(f"\n{e}")
