@@ -160,7 +160,8 @@ class MBPPTools:
 def main() -> None:
     args: ServerArgs = get_server_args()
     if args.task_file:
-        print(f"Loading task from {args.task_file}...")
+        print(f"Loading task from {args.task_file}...",
+              file=sys.stderr)
         task = load_task(args.task_file, "mbpp")
         tools = MBPPTools(task)
     else:
@@ -177,7 +178,8 @@ def main() -> None:
         else:
             mcp.run(show_banner=False)
     except KeyboardInterrupt:
-        print(f"{RED}Shutting down MBPP Tools...{RESET}", file=sys.stderr)
+        print(f"{RED}Shutting down MBPP Tools...{RESET}",
+              file=sys.stderr)
     finally:
         tools.stop()
         if args.transport == "stdio":

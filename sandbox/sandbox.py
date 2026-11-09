@@ -441,10 +441,7 @@ class Sandbox:
                 if response.get("type") == "mcp_response":
                     # if the model want the tool call
                     # output to be used/stored
-                    if isinstance(response["result"], dict):
-                        self.output_to_str(**response["result"])
-                    else:
-                        return response["result"]
+                    return response["result"]
 
                 raise RuntimeError("Invalid response from sandbox parent.") 
 
@@ -719,13 +716,3 @@ class Sandbox:
         for tool in self.tools:
             lines.append(self.format_tool(tool))
         return "\n".join(lines)
-
-    def output_to_str(self,
-                    output: str,
-                    errors: str,
-                    exit_code: int):
-        """Output the tool output (dict) to a formatted str"""
-        result = f"----------output-----------\n{output}\n"
-        result += f"----------errors-----------\n{errors}\n"
-        result += f"\nexit code: {exit_code}"
-        return result

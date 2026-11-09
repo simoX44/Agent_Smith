@@ -140,16 +140,36 @@ class MBPPAgent:
                 steps=self.steps,
                 error=str(e))
 
-    def run_task_from_file(self, task_file: str, output_file: str) -> SolutionOutput:
+    def run_task_from_file(self, task_file: str) -> SolutionOutput:
         """Run the MBPP agent on a task loaded from a JSON file."""
         task: MBPPTaskInput = load_task(task_file, "mbpp")
         print(f"Loaded task: {task.task_id}")
         solution: SolutionOutput = self.run(task)
-        # # Write the solution to the output JSON file
-        with open(output_file, "w") as f:
-            json.dump(solution.model_dump(), f, indent=4)
-            print(f"solution has been put in {output_file}")
         return solution
+
+    def save_solution_to_file(self, solution: SolutionOutput, output_file: str) -> None:
+        """Save the solution to a JSON file."""
+
+        def _save_solution(solution: SolutionOutput,
+                           output_file: str) -> None:
+            """Save the solution to a JSON file."""
+            with open(output_file, "w") as f:
+                json.dump(solution.model_dump(), f, indent=4)
+                print(f"{GREEN}Solution saved to {output_file}{RESET}")
+
+        def _create_path_and_save(solution: SolutionOutput,
+                                  output_file: str) -> None:
+            """Create the directory for the output file and save the solution."""
+            import os
+            print(f"{YELLOW}Attempting to create the directory for the output file...{RESET}")
+            os.makedirs(os.path.dirname(output_file), exist_ok=True)
+            _save_solution(solution, output_file)
+
+        try:
+            _save_solution(solution, output_file)
+        except FileNotFoundError:
+            print(f"{RED}Error: Output file path '{output_file}' not found.{RESET}")
+            _create_path_and_save(solution, output_file)
 
     def _allowed_token_limit(self) -> int:
         """Calculate the maximum tokens allowed for the LLM request."""
