@@ -5,6 +5,7 @@ from concurrent.futures import (
     Future,
     TimeoutError as FutureTimeoutError,
 )
+import os
 from typing import Any
 import pickle
 from fastmcp import Client
@@ -67,6 +68,7 @@ class MCPClient:
             command=command[0],
             args=command[1:],
             keep_alive=False,
+            env=dict(os.environ)
         )
 
     def _run_loop(self) -> None:
