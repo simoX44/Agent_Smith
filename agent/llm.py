@@ -42,13 +42,13 @@ class LLM:
             api_key=self.api_keys[self.active_api_key_index],
             base_url=provider_url
         )
-        # self.__test()
 
     def send_request(self,
                      messages: list[dict],
                      reasoning: str | None = None,
                      max_tokens: int | None = None,
-                     stop: list[str] | str | None = None):
+                     stop: list[str] | str | None = None,
+                     timeout: int = 10):
         """Send a request to the LLM, handling retries and errors.
         Args:
             messages (list[dict]): The messages to send to the LLM.
@@ -65,7 +65,8 @@ class LLM:
             try:
                 self.attempts += 1
                 result = self._send_request_internal(messages, reasoning,
-                                                     max_tokens, stop)
+                                                     max_tokens, stop,
+                                                     timeout)
                 self._update_token_limits(result)
                 return result
             except RateLimitError as e:
@@ -149,7 +150,8 @@ class LLM:
                                messages: list[dict],
                                reasoning: str | None = None,
                                max_tokens: int | None = None,
-                               stop: list[str] | str | None = None) -> LLMResult:
+                               stop: list[str] | str | None = None,
+                               timeout: int = 10) -> LLMResult:
         """Send a request to the LLM and handle errors.
         Args:
             messages (list[dict]): The messages to send to the LLM.
@@ -167,7 +169,7 @@ class LLM:
             max_tokens=self._get_max_tokens(max_tokens),
             reasoning_effort=reasoning,
             stop=stop,
-            timeout=10  # Set a timeout for the request
+            timeout=timeout  # Set a timeout for the request
         )
         end = time.perf_counter()
         print(f"{GREEN}LLM Completion )Response:\n{completion}{RESET}")
@@ -178,6 +180,12 @@ class LLM:
         input_tokens = completion.usage.prompt_tokens
         output_tokens = completion.usage.completion_tokens
         request_time_ms = (end - start) * 1000  # Convert to milliseconds
+
+        if reasoning and hasattr(choice.message, "reasoning"):
+            thought = choice.message.reasoning
+        else:
+            thought = None
+
         if content is None:
             return LLMResult(
                 status=LLMResultStatus.EMPTY_DUE_TO_LENGTH,
@@ -188,6 +196,7 @@ class LLM:
                 retries=self.attempts - 1,
                 finish_reason=finish_reason,
                 raw_error=None,
+                thought=thought,
             )
 
         if finish_reason == "length":
@@ -200,6 +209,7 @@ class LLM:
                 retries=self.attempts - 1,
                 finish_reason=finish_reason,
                 raw_error=None,
+                thought=thought,
             )
 
         return LLMResult(
@@ -211,6 +221,7 @@ class LLM:
             retries=self.attempts - 1,
             finish_reason=finish_reason,
             raw_error=None,
+            thought=thought,
         )
 
 

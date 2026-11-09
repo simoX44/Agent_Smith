@@ -33,7 +33,8 @@ class DockerManager:
             )
 
             try:
-                cls.client.images.pull(docker_image)
+                # need the flag platefrom when I'm one mac
+                cls.client.images.pull(docker_image, platform="linux/amd64")
             except docker.errors.NotFound:
                 raise ValueError(
                     f"Error: Image [{docker_image}] not found on dockerhub.\n"
@@ -51,7 +52,9 @@ class DockerManager:
         # The image will be pulled if not already present
         # Http will pull it here, stdio will run it immediately,
         # because it already pulled it with pull_image()
-        run_options = {"command": "sleep infinity", "detach": True}
+        run_options = {"command": "sleep infinity",
+                       "detach": True,
+                       "platform": "linux/amd64"}
         if name is not None:
             run_options["name"] = name
 
@@ -81,6 +84,7 @@ class DockerManager:
         timeout: int = 10,
         max_bytes: int = 10_000,
         tries: int=0,
+        no_error: bool = False,
     ) -> dict[str, str | int]:
         """
         Execute the given command inside the container object,
@@ -127,14 +131,15 @@ class DockerManager:
 
         truncated_err, truncated_out = False, False
 
-        n = len(b_output)
-        if n > max_bytes:
-            b_output = b_output[n - max_bytes: n]
-            truncated_out = True
-        n = len(b_errors)
-        if n > max_bytes:
-            b_errors = b_errors[n - max_bytes: n]
-            truncated_err = True
+        if max_bytes:
+            n = len(b_output)
+            if n > max_bytes:
+                b_output = b_output[n - max_bytes: n]
+                truncated_out = True
+            n = len(b_errors)
+            if n > max_bytes:
+                b_errors = b_errors[n - max_bytes: n]
+                truncated_err = True
 
         output = b_output.decode('utf8', errors='replace')
         errors = b_errors.decode('utf8', errors='replace')
@@ -159,6 +164,9 @@ class DockerManager:
                                      timeout=timeout,
                                      max_bytes=max_bytes,
                                      tries=tries + 1)
+
+        if no_error:
+            errors = ""
 
         return {"output": output,
                 "errors": errors,
