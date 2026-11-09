@@ -186,7 +186,7 @@ class SWEBenchAgentLoop:
             error = ""
             observation = SandboxResult(status='error')
             try:
-                model_answer = self.provider.send_request(self.context,
+                model_answer = self.provider.send_request(messages=self.context,
                                                           reasoning='low',
                                                           stop=["<end_code>"],
                                                           timeout=30)
