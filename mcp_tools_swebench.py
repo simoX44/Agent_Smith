@@ -176,9 +176,12 @@ class SWEBenchServer:
                     "(", *prune, ")", "-prune",
                     "-o", "-type", ftype, "-name", pattern, "-print"]
 
+        def _to_str(output: str, errors: str, exit_code: int):
+            return f"{output}\n\n{errors}\n\n{exit_code}"
+
         ############# File system tools #############
         @self.server.tool
-        def read_file(filepath: str, start_line: int, end_line: int) -> dict[str, str | int]:
+        def read_file(filepath: str, start_line: int, end_line: int) -> str:
             """Read lines start_line..end_line (inclusive, 1-based) of a source file.
 
             USE WHEN: you already know the file AND the line number (from
@@ -195,10 +198,7 @@ class SWEBenchServer:
             you copy text into edit_file's old_str.
             """
             if start_line <= 0 or end_line <= 0:
-                return {
-                    "output": "",
-                    "errors": "Line need to be superior to 0",
-                    "exit_code": 1}
+                return "Error: Line need to be superior to 0"
 
             modified_end = False
             if end_line - start_line > 60:
@@ -214,10 +214,10 @@ class SWEBenchServer:
                 docker_output["errors"] += ("Too much line to read. Max 60!\n"
                                             "End line have been changed "
                                             f"to {end_line}")
-            return docker_output
+            return _to_str(**docker_output)
 
         @self.server.tool
-        def edit_file(filepath: str, old_str: str, new_str: str) -> dict[str, str | int]:
+        def edit_file(filepath: str, old_str: str, new_str: str) -> str:
             """Replace one exact block of text in a file. This is the ONLY way to change code.
 
             USE WHEN: you have read the target lines with read_file in an
@@ -239,10 +239,10 @@ class SWEBenchServer:
                 ["python", "-c", EDIT_FILE_SCRIPT, filepath, old_str, new_str],
                 workdir=os.path.dirname(filepath)
             )
-            return docker_output
+            return _to_str(**docker_output)
 
         @self.server.tool
-        def list_files(directory: str, pattern: str) -> dict[str, str | int]:
+        def list_files(directory: str, pattern: str) -> str:
             """Find files by NAME (recursive) under directory.
 
             USE WHEN: you know (part of) a file name but not where it is,
@@ -257,10 +257,10 @@ class SWEBenchServer:
                 _find_cmd(directory, "f", pattern), workdir=directory
             )
 
-            return docker_output
+            return _to_str(**docker_output)
 
         @self.server.tool
-        def list_directories(directory: str, pattern: str) -> dict[str, str | int]:
+        def list_directories(directory: str, pattern: str) -> str:
             """Find directories by NAME (recursive) under directory.
 
             USE WHEN: you need a rough idea of the package layout, e.g.
@@ -274,11 +274,11 @@ class SWEBenchServer:
             docker_output = self.manager.exec_command(
                 _find_cmd(directory, "d", pattern), workdir=directory
             )
-            return docker_output
+            return _to_str(**docker_output)
 
         ############# Code search tools #############
         @self.server.tool
-        def search_code(pattern: str, file_pattern: str) -> dict[str, str | int]:
+        def search_code(pattern: str, file_pattern: str) -> str:
             """Search file CONTENTS in the whole repository (grep -E). Your main exploration tool.
 
             USE WHEN: you look for an error message, a string, an attribute
@@ -309,10 +309,11 @@ class SWEBenchServer:
 
             if output["exit_code"] == 1:
                 output["output"] += f"\nNo match found for {pattern} in {file_pattern}"
-            return output
+
+            return _to_str(**output)
 
         @self.server.tool
-        def search_function_or_class_definition_in_code(name: str) -> dict[str, str | int]:
+        def search_function_or_class_definition_in_code(name: str) -> str:
             """Find where a Python function, method or class is DEFINED ("def name" / "class name").
 
             USE WHEN: the issue or a traceback mentions a name and you need
@@ -329,10 +330,10 @@ class SWEBenchServer:
                  rf"^\s*(async\s+)?(def|class)\s+{name}\b", self.workdir]
             )
             output["output"] = format_code_tools_output(output["output"])
-            return output
+            return _to_str(**output)
 
         @self.server.tool
-        def find_references(name: str, filepath: str = "", line: int = 0) -> dict[str, str | int]:
+        def find_references(name: str, filepath: str = "", line: int = 0) -> str:
             """Find where a symbol is USED (called, imported, referenced), not where it is defined.
 
             USE WHEN: you changed (or plan to change) a function's behaviour
@@ -367,11 +368,11 @@ class SWEBenchServer:
                 )
 
             output["output"] = format_code_tools_output(output["output"])
-            return output
+            return _to_str(**output)
 
         ############# Execution tools #############
         @self.server.tool
-        def run_tests() -> dict[str, str | int]:
+        def run_tests() -> str:
             """Run the official tests for this issue. The ONLY allowed way to test code.
 
             USE WHEN:
@@ -386,9 +387,7 @@ class SWEBenchServer:
                 final_answer(get_patch())
             """
             if not self.eval_script:
-                return {"output": "",
-                        "errors": "No eval script found",
-                        "exit_code": 1}
+                return "No eval script found"
 
             docker_output = self.manager.exec_command(
                 self.eval_script,
@@ -410,10 +409,10 @@ class SWEBenchServer:
                     "Read the errors failures, correct the code "
                     "and run print(run_tests()) again."
                     )
-            return docker_output
+            return _to_str(**docker_output)
 
         @self.server.tool
-        def get_patch() -> dict[str, str | int]:
+        def get_patch() -> str:
             """Return the git diff of your changes. Use it ONLY as: final_answer(get_patch())
 
             USE WHEN: run_tests() passed. Call it inside final_answer in a
@@ -422,10 +421,10 @@ class SWEBenchServer:
             docker_output = self.manager.exec_command("git -c core.fileMode=false diff",
                                                              max_bytes=19_000,
                                                              timeout=100)
-            return docker_output
+            return _to_str(**docker_output)
 
         @self.server.tool
-        def run_command(command: str, workdir: str) -> dict[str, str | int]:
+        def run_command(command: str, workdir: str) -> str:
             """Run a shell command in workdir. LAST RESORT tool.
 
             USE ONLY WHEN no other tool can do it, e.g. checking a file's
@@ -439,7 +438,7 @@ class SWEBenchServer:
             """
 
             docker_output = self.manager.exec_command(command, workdir=workdir)
-            return docker_output
+            return _to_str(**docker_output)
 
     def _build_prompt(self):
         @self.server.prompt
