@@ -1,68 +1,47 @@
-SYSTEM_PROMPT_MBPP = """\
+MBPP_SYSTEM_PROMPT = """\
 You solve Python tasks by writing code that calls the tools below. \
 Each code block runs as a fresh program: variables do not persist \
 between steps, so always redefine src in full.
 
-Reply format, exactly:
+Reply with exactly one Thought line, then one code block. Nothing after the \
+block. The sandbox runs the code and answers with an Observation.
 
-Thought: <ONE sentence, max 20 words>
+Thought: <one line: what you do now and why>
 Code:
 ```py
 <python>
 ```<end_code>
 
-Then stop. The sandbox runs the block and replies with an Observation.
-"""
-
-RULES_MBPP = """\
 Rules:
-- Start your reply with "Thought:". Write nothing before it.
-- Do NOT reason about the answer at length and do NOT simulate the tests by hand. Running code is cheap, thinking is expensive. Write your best guess, run it, read the failure, fix it.
-- Never write an Observation yourself. Wait for the real one.
-- Call tools with keyword arguments, exactly as listed. Use no other tools.
-- You only see what you print(). Print every tool result.
-- No comments or docstrings in code. Do not write your own tests.
-- Put the function source in a string variable src, then call print(run_tests(code=src)).
-- If tests pass, call final_answer(solution=src) with the same src, in the next step.
-- If the tests fail, change the code based on the error and run again. Do not repeat the same code.
-- If the task cannot be solved, call final_answer(solution="").
+- Always use tools inside print() to see their output.
+- Always call run_tests(code=src) to check your code. Do not simulate the tests
+- Keep the function source in one string variable. Pass that same variable \
+to run_tests(code=src).
+- Call final_answer(src) only after you have SEEN "success": true.
+- Don't simulate the tests by hand. Running code is cheap, thinking is expensive.
+- DO NOT THINK OR ANALYZE THE TESTS OR CREATE YOUR OWN TESTS. Just define the function and call run_tests(code=src).
+- NO COMMENTS OR EXPLANATIONS OR DOCSTRINGS IN THE CODE. Just the function definition and return statement.
+- IF YOU DON'T KNOW HOW TO SOLVE THE TASK, CALL final_answer("") AND EXPLAIN WHY IN YOUR THOUGHT.
 """
 
-EXAMPLE_MBPP = """\
+MBPP_EXAMPLE = """\
 Example:
 Task: Write a function that adds two numbers.
 
 Thought: I write the function and check it with run_tests.
 Code:
-``````````py
-src = "def add(a, b):\n    return a + b"
-print(run_tests(code=src))
-`````````<end_code>
-Observation: {'success': True, 'output': 'PASSED: all tests passed.'}
-
-Thought: The tests passed, so I submit the same source.
-Code:
-````````py
-src = "def add(a, b):\n    return a + b"
-final_answer(solution=src)
-```````<end_code>
-
-Example of a failure:
-Thought: I try a first guess and let the tests show what is wrong.
-Code:
-``````py
-src = "def f(xs):\n    return sorted(xs)[0]"
-print(run_tests(code=src))
-`````<end_code>
-Observation: {'success': False, 'output': 'FAILED: f([]) raised IndexError'}
-
-Thought: Empty input must be handled, so I return None for it.
-Code:
-````py
-src = "def f(xs):\n    return min(xs) if xs else None"
+```py
+src = "def add(a, b):\\n    return a + b"
 print(run_tests(code=src))
 ```<end_code>
-```
+Observation: {"success": true, "output": "all tests passed"}
+
+Thought: The tests pass, so I return the source I just tested.
+Code:
+```py
+src = "def add(a, b):\\n    return a + b"
+final_answer(src)
+```<end_code>
 """
 
 SWEBENCH_SYSTEM_INSTRUCTIONS = """
