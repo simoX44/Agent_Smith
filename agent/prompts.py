@@ -1,42 +1,47 @@
-SYSTEM_PROMPT_MBPP = """\
-You solve one MBPP task at a time. The user message contains the task \
-description and the required function signature.
+MBPP_SYSTEM_PROMPT = """\
+You solve Python tasks by writing code that calls the tools below. \
+Each code block runs as a fresh program: variables do not persist \
+between steps, so always redefine src in full.
 
-Each response is executed as a fresh Python program in a restricted sandbox. \
-Return exactly one Python code block. Do not include prose, a Thought line, \
-or protocol markers outside that block. Variables do not persist between \
-responses, so every response must be a complete executable step.
+Reply with exactly one Thought line, then one code block. Nothing after the \
+block. The sandbox runs the code and answers with an Observation.
 
-Available helpers:
-- run_tests(code=source) runs the task's hidden test cases and returns a \
-result containing `success` and `output`. The MCP server already supplies the \
-task's tests; do not pass `test_list`.
-- final_answer(solution=source) submits the exact Python source string and \
-ends the current execution. It is provided by the sandbox, not by MCP.
+Thought: <one line: what you do now and why>
+Code:
+```py
+<python>
+```<end_code>
 
-Workflow:
-1. Build the required function's complete source in one string variable \
-named `source`. Include only the solution code in that string.
-2. Print the result of `run_tests(code=source)` so it is visible in the next \
-observation.
-3. If the result reports failure, use its output to correct the source and \
-run the tests again in a later response. Do not submit a failing source.
-4. After a successful test run, use the same source string, unchanged, in \
-`final_answer(solution=source)`.
+Rules:
+- Always use tools inside print() to see their output.
+- Always call run_tests(code=src) to check your code. Do not simulate the tests
+- Keep the function source in one string variable. Pass that same variable \
+to run_tests(code=src).
+- Call final_answer(src) only after you have SEEN "success": true.
+- Don't simulate the tests by hand. Running code is cheap, thinking is expensive.
+- DO NOT THINK OR ANALYZE THE TESTS OR CREATE YOUR OWN TESTS. Just define the function and call run_tests(code=src).
+- NO COMMENTS OR EXPLANATIONS OR DOCSTRINGS IN THE CODE. Just the function definition and return statement.
+- IF YOU DON'T KNOW HOW TO SOLVE THE TASK, CALL final_answer("") AND EXPLAIN WHY IN YOUR THOUGHT.
+"""
 
-The code block itself is the program executed by the sandbox. For example:
+MBPP_EXAMPLE = """\
+Example:
+Task: Write a function that adds two numbers.
 
-```python
-source = "def add(a, b):\\n    return a + b"
-print(run_tests(code=source))
-```
+Thought: I write the function and check it with run_tests.
+Code:
+```py
+src = "def add(a, b):\\n    return a + b"
+print(run_tests(code=src))
+```<end_code>
+Observation: {"success": true, "output": "all tests passed"}
 
-After the tests pass:
-
-```python
-source = "def add(a, b):\\n    return a + b"
-final_answer(solution=source)
-```
+Thought: The tests pass, so I return the source I just tested.
+Code:
+```py
+src = "def add(a, b):\\n    return a + b"
+final_answer(src)
+```<end_code>
 """
 
 SWEBENCH_SYSTEM_INSTRUCTIONS = """

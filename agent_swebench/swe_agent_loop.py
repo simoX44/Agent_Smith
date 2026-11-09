@@ -87,11 +87,16 @@ class SWEBenchAgentLoop:
         Update the context by adding the model output as assistant role
         and sandbox output as user role.
         """
+        if model_answer.thought:
+            assistant_context = (f"Thought:\n{model_answer.thought}\n\n"
+                                 f"Action:\n{model_answer.content}")
+        else:
+            assistant_context = (f"\n{model_answer.content}")
+
         # We can give this format to the model directly, it handles it.
         self.context.extend([{
             "role": "assistant",
-            "content": f"Thought:\n{model_answer.thought}\n\n"
-                       f"Action:\n{model_answer.content}"
+            "content": assistant_context
         },
         {
             "role": "user",
@@ -182,7 +187,9 @@ class SWEBenchAgentLoop:
             observation = SandboxResult(status='error')
             try:
                 model_answer = self.provider.send_request(self.context,
-                                                          reasoning='low')
+                                                          reasoning='low',
+                                                          stop=["<end_code>"],
+                                                          timeout=30)
 
                 # Handle error in the model output.
                 if model_answer.status != LLMResultStatus.OK:

@@ -1,47 +1,123 @@
-from openai import (OpenAI, APIStatusError, AuthenticationError,
-                    APIConnectionError, OpenAIError, RateLimitError)
-from agent.error import LLMError, handle_openai_errors
-from agent.models import LLMResult, LLMResultStatus
-from agent import get_api_keys
 import time
-import sys
-from collections import deque
 import tiktoken
+
+from openai import (
+    OpenAI, RateLimitError, AuthenticationError,
+    APIConnectionError, OpenAIError)
+
+from agent.error import LLMError
+from agent.models import LLMResult, LLMResultStatus
+
+RED = "\033[91m"
+GREEN = "\033[92m"
+MAGENTA = "\033[95m"
+RESET = "\033[0m"
+
+MAX_RETRIES = 10  # Maximum number of retries for API requests
+RATE_LIMIT_THRESHOLD = 2  # Threshold for rate limit errors before banning an API key
 
 
 class LLM:
-    def __init__(self, model_name: str, provider_url: str, api_keys: list[str],
-                 max_input_tokens, max_output_tokens):
+    """A class to interact with the OpenAI LLM API, handling multiple API keys and errors."""
+
+    def __init__(self,
+                 model_name: str,
+                 provider_url: str,
+                 api_keys: list[str],
+                 max_input_tokens: int,
+                 max_output_tokens: int):
+
         self.model_name = model_name
         self.provider_url = provider_url
-        self.api_keys = deque(api_keys)
-        self.client = OpenAI(
-            api_key=self.api_keys[0], base_url=provider_url
-        )
-        # the tokenizer that is the closest
-        # to other models tokenizer
-        self.encoder = tiktoken.get_encoding("cl100k_base")
-
-        # either harcoding them here or giving them as parameter of __init__
+        self.api_keys = api_keys
         self.max_input_tokens = max_input_tokens
         self.max_output_tokens = max_output_tokens
-        # self.__test()
 
-    def rotate_api_key(self, error: str) -> None:
+        self.encoder = tiktoken.get_encoding("cl100k_base")
+        self.ratelimit_counter = {idx: 0 for idx in range(len(api_keys))}
+        self.active_api_key_index = 0
+        self.banned_api_keys = set()
+        self.attempts = 0
+        self.client = OpenAI(
+            api_key=self.api_keys[self.active_api_key_index],
+            base_url=provider_url
+        )
+
+    def send_request(self,
+                     messages: list[dict],
+                     reasoning: str | None = None,
+                     max_tokens: int | None = None,
+                     stop: list[str] | str | None = None,
+                     timeout: int = 10):
+        """Send a request to the LLM, handling retries and errors.
+        Args:
+            messages (list[dict]): The messages to send to the LLM.
+            reasoning (str | None): Optional reasoning for the request.
+            stop (list[str] | None): Optional stop sequences for the LLM.
+        Returns:
+            LLMResult: The result of the LLM request, including status, content, and token usage.
+        Raises:
+            LLMError: If an error occurs during the request.
+        """
+        self.attempts = 0
+        self._verify_token_limits(messages)
+        for _ in range(MAX_RETRIES):
+            try:
+                self.attempts += 1
+                result = self._send_request_internal(messages, reasoning,
+                                                     max_tokens, stop,
+                                                     timeout)
+                self._update_token_limits(result)
+                return result
+            except RateLimitError as e:
+                print(f"{RED}Rate limit error with API key index "
+                      f"{self.active_api_key_index}: {e}{RESET}")
+                self.ratelimit_counter[self.active_api_key_index] += 1
+                if self.ratelimit_counter[self.active_api_key_index] > RATE_LIMIT_THRESHOLD:
+                    self._ban_current_key()           # permanent
+                self._rotate_api_key()            # no permanent ban
+                if self.attempts % len(self.api_keys) == 0:
+                    time.sleep(min(2 ** (self.attempts // len(self.api_keys)), 10))
+            except AuthenticationError as e:
+                print(f"{RED}Authentication error with API key index "
+                      f"{self.active_api_key_index}: {e}{RESET}")
+                self._ban_current_key()           # permanent
+                self._rotate_api_key()
+            except APIConnectionError as e:
+                raise LLMError(f"Could not connect: {e.__cause__}") from e
+            except OpenAIError as e:
+                raise LLMError(f"OpenAI error: {e}") from e
+        raise LLMError("Max retries exceeded. "
+                       "All API keys may be exhausted or failed.")
+
+    def _update_token_limits(self, llm_response: LLMResult) -> None:
+        """Update the token limits based on the LLM response."""
+        self.max_input_tokens -= llm_response.input_tokens
+        self.max_output_tokens -= llm_response.output_tokens
+
+    def _ban_current_key(self) -> None:
+        """Ban the current API key and rotate to the next one."""
+        self.banned_api_keys.add(self.active_api_key_index)
+        if len(self.banned_api_keys) == len(self.api_keys):
+            raise LLMError("All API keys have been banned.")
+        print(f"{RED}Banned API key index: {self.active_api_key_index}{RESET}")
+
+    def _rotate_api_key(self) -> None:
         """Rotate to the next API key in the list."""
 
-        if self.api_keys:
-            key = self.api_keys.popleft()
-            self.client.api_key = key
-            print(f"Rotated to next API key")
-        else:
-            raise LLMError(
-                "All API keys have been exhausted or failed. "
-                "Please check your API keys.\n"
-                f"Last error: {error}"
-            )
+        if len(self.banned_api_keys) == len(self.api_keys):
+            raise LLMError("All API keys have been banned.")
+        for _ in range(len(self.api_keys)):
+            self.active_api_key_index = (self.active_api_key_index + 1) % len(self.api_keys)
+            if self.active_api_key_index not in self.banned_api_keys:
+                break
+        self.client = OpenAI(
+            api_key=self.api_keys[self.active_api_key_index],
+            base_url=self.provider_url
+        )
+        print(f"Rotated to API key index: {self.active_api_key_index}")
 
-    def verify_token_limits(self, message: list[dict]):
+    def _verify_token_limits(self, message: list[dict]):
         """
         Estimate if we reached or not the
         input and output tokens limit,
@@ -61,161 +137,99 @@ class LLM:
         if self.max_output_tokens <= 0:
             raise LLMError("Not enought output tokens remaining")
 
-    def update_max_output_tokens(self, tokens_outputed: int):
-        """Update the max output tokens limit"""
-        self.max_output_tokens -= tokens_outputed
+    def _get_max_tokens(self, max_tokens: int | None) -> int:
+        """
+        Get the max tokens to use for the request.
+        If max_tokens is None, use the remaining output tokens.
+        """
+        if max_tokens is None:
+            return self.max_output_tokens
+        return min(max_tokens, self.max_output_tokens)
 
-    def send_request(self, messages: list[dict],
-                     reasoning: str | None = None) -> LLMResult:
+    def _send_request_internal(self,
+                               messages: list[dict],
+                               reasoning: str | None = None,
+                               max_tokens: int | None = None,
+                               stop: list[str] | str | None = None,
+                               timeout: int = 10) -> LLMResult:
         """Send a request to the LLM and handle errors.
         Args:
             messages (list[dict]): The messages to send to the LLM.
-            max_tokens (int): The maximum number of tokens to generate in the response.
+            reasoning (str | None): Optional reasoning for the request.
+            stop (list[str] | None): Optional stop sequences for the LLM.
         Returns:
             LLMResult: The result of the LLM request, including status, content, and token usage.
         Raises:
             LLMError: If an error occurs during the request.
         """
-
-        max_retries = 5
-        self.verify_token_limits(messages)
-        for i in range(max_retries):
-            try:
-                start = time.perf_counter()
-                completion = self.client.chat.completions.create(
-                    model=self.model_name,
-                    messages=messages,
-                    # limit the output tokens
-                    max_tokens=min(self.max_output_tokens, 2048),
-                    reasoning_effort=reasoning,
-                    stop=["<end_code>"]
-                )
-                end = time.perf_counter()
-
-                # Rare, but possible.
-                # in case of completion.choices = None or empty
-                if not completion.choices:
-                    print("No response from the model, retrying",
-                          file=sys.stderr)
-                    continue
-
-                choice = completion.choices[0]
-                content = choice.message.content
-                finish_reason = choice.finish_reason
-                input_tokens = completion.usage.prompt_tokens
-                output_tokens = completion.usage.completion_tokens
-                request_time_ms = end - start
-                if reasoning and hasattr(choice.message, "reasoning"):
-                    thought = choice.message.reasoning
-                else:
-                    thought = None
-
-                if not content:
-                    print("empty response. Retrying...", file=sys.stderr)
-                    continue
-
-                self.update_max_output_tokens(output_tokens)
-
-                if content is None:
-                    return LLMResult(
-                        status=LLMResultStatus.EMPTY_DUE_TO_LENGTH,
-                        content=None,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        request_time_ms=request_time_ms,
-                        finish_reason=finish_reason,
-                        raw_error=None,
-                        retries=i,
-                        thought=thought
-                    )
-
-                if finish_reason == "length":
-                    return LLMResult(
-                        status=LLMResultStatus.TRUNCATED_CONTENT,
-                        content=content,
-                        input_tokens=input_tokens,
-                        output_tokens=output_tokens,
-                        request_time_ms=request_time_ms,
-                        finish_reason=finish_reason,
-                        raw_error=None,
-                        retries=i,
-                        thought=thought
-                    )
-
-                return LLMResult(
-                    status=LLMResultStatus.OK,
-                    content=content,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                    request_time_ms=request_time_ms,
-                    finish_reason=finish_reason,
-                    raw_error=None,
-                    retries=i,
-                    thought=thought
-                )
-
-            except AuthenticationError as e:
-                print("Authentication failed with the api key.\n"
-                      "Switching to next available key.")
-                print(e.message)
-                self.rotate_api_key(e.message)
-            
-            except APIConnectionError as e:
-                print(f"Could not connect to OpenAI: {e.__cause__}\n"
-                      "Trying next available key")
-                self.rotate_api_key(e.message)
-
-            except RateLimitError as e:
-                print(f"Reached API key limit, switching to next "
-                      "available key")
-                print("rate limit:  ", e.message)
-                self.rotate_api_key(e.message)
-
-            except APIStatusError as e:
-                print(f"API key problem error, switching to next "
-                      "available key")
-                print("api status:  ", e.message)
-                self.rotate_api_key(e.message)
-
-            except OpenAIError as e:
-                # Catch-all for any other OpenAI-specific error
-                print(f"An OpenAI error occurred: {e}\n"
-                      "Trying next available key")
-                self.rotate_api_key("Error with openai connection")
-
-            except KeyboardInterrupt:
-                raise LLMError("Model's generation have been interrupted")
-
-        raise LLMError(f"LLM didn't response after {max_retries} tries")
-
-    @handle_openai_errors
-    def __test(self) -> None:
-        lst = self.client.models.list()
-        if not any(model.id == self.model_name for model in lst.data):
-            if not lst.data:
-                raise LLMError(f"No models found for provider {self.provider_url}.")
-            models_list = sorted([model.id for model in lst.data])
-            raise LLMError(
-                f"Model {self.model_name} not found in "
-                f"provider {self.provider_url}."
-                f"\nAvailable models: {models_list}"
-            )
+        start = time.perf_counter()
         completion = self.client.chat.completions.create(
             model=self.model_name,
-            messages=[{"role": "user", "content": "Hello World!"}],
-            max_tokens=200,
+            messages=messages,
+            max_tokens=self._get_max_tokens(max_tokens),
+            reasoning_effort=reasoning,
+            stop=stop,
+            timeout=timeout  # Set a timeout for the request
         )
-        if completion.choices[0].message.content is None:
-            print(f"Completion for model {self.model_name}: {completion}")
-            raise LLMError("No content returned in the " "completion response.")
-        msg = completion.choices[0].message.content
-        print("Successfully connected to LLM. Test message: " f"{msg}")
+        end = time.perf_counter()
+        print(f"{GREEN}LLM Completion )Response:\n{completion}{RESET}")
+
+        choice = completion.choices[0]
+        content = choice.message.content if choice.message.content else ""
+        finish_reason = choice.finish_reason
+        input_tokens = completion.usage.prompt_tokens
+        output_tokens = completion.usage.completion_tokens
+        request_time_ms = (end - start) * 1000  # Convert to milliseconds
+
+        if reasoning and hasattr(choice.message, "reasoning"):
+            thought = choice.message.reasoning
+        else:
+            thought = None
+
+        if content is None:
+            return LLMResult(
+                status=LLMResultStatus.EMPTY_DUE_TO_LENGTH,
+                content=None,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                request_time_ms=request_time_ms,
+                retries=self.attempts - 1,
+                finish_reason=finish_reason,
+                raw_error=None,
+                thought=thought,
+            )
+
+        if finish_reason == "length":
+            return LLMResult(
+                status=LLMResultStatus.TRUNCATED_CONTENT,
+                content=content,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                request_time_ms=request_time_ms,
+                retries=self.attempts - 1,
+                finish_reason=finish_reason,
+                raw_error=None,
+                thought=thought,
+            )
+
+        return LLMResult(
+            status=LLMResultStatus.OK,
+            content=content,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            request_time_ms=request_time_ms,
+            retries=self.attempts - 1,
+            finish_reason=finish_reason,
+            raw_error=None,
+            thought=thought,
+        )
 
 
 def get_provider(model_name: str, url: str,
                  max_input_tokens: int,
                  max_output_tokens: int) -> LLM:
     """Return the right provider based on the name found in the url"""
+    from agent.parsing import get_api_keys
     api_keys = get_api_keys(url)
 
     return LLM(model_name, url,
