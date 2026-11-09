@@ -184,13 +184,6 @@ class MBPPAgent:
     def _update_tokens_used(self, llm_result: LLMResult) -> None:
         self.input_tokens_used += llm_result.input_tokens
         self.output_tokens_used += llm_result.output_tokens
-        if (self.input_tokens_used > MAX_INPUT_TOKENS
-                or self.output_tokens_used > MAX_OUTPUT_TOKENS):
-            raise AgentError(
-                f"Token limit exceeded:"
-                f"Input tokens used: {self.input_tokens_used}/{MAX_INPUT_TOKENS}, "
-                f"Output tokens used: {self.output_tokens_used}/{MAX_OUTPUT_TOKENS}"
-            )
 
     def _build_user_context(self, task: MBPPTaskInput) -> str:
         tests = "\n".join(task.test_list)

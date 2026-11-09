@@ -11,7 +11,7 @@ if [ -n "${2}" ]; then
     MODEL_NAME="${2}"
 fi
 
-PROVIDER_URL="https://openrouter.ai/api/v1"
+PROVIDER_URL="https://api.groq.com/openai/v1"
 if [ -n "${3}" ]; then
     PROVIDER_URL="${3}"
 fi
