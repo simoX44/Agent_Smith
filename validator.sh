@@ -9,7 +9,7 @@ uv run python -m agent_mbpp \
     --task-file "cache/mbpp_tasks/task_${1}.json" \
     --output "cache/mbpp_solution/task_${1}_solution.json" \
     --model-name "${2}" \
-    --provider-url "https://api.groq.com/openai/v1"
+    --provider-url "https://openrouter.ai/api/v1"
 
 
 # Run validation

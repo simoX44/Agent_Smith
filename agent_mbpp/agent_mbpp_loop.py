@@ -1,4 +1,3 @@
-import re
 import json
 
 from typing import List, Optional
@@ -6,7 +5,7 @@ from typing import List, Optional
 from agent import LLM, LLMResult
 from agent.models import MBPPTaskInput, SolutionOutput, StepMetrics
 from agent.parsing import load_task, Args
-from agent.prompts import SYSTEM_PROMPT_MBPP, RULES_MBPP, EXAMPLE_MBPP
+from agent.prompts import MBPP_SYSTEM_PROMPT, MBPP_EXAMPLE
 from agent.error import AgentError
 from agent.extractor import extract_python, ExtractorOutput
 from sandbox.sandbox import Sandbox, SandboxResult, SandboxConfig
@@ -23,6 +22,9 @@ MAX_ITERATIONS = 10
 MAX_INPUT_TOKENS = 6000
 MAX_OUTPUT_TOKENS = 1500
 TASK_TIMEOUT_SECONDS = 120
+
+REASONING_EFFORT = "none"  # Reasoning effort level for the LLM requests
+MAX_ITERATION_TOKEN_LIMIT = None  # Maximum tokens allowed for each LLM request
 
 
 class MBPPAgent:
@@ -77,7 +79,10 @@ class MBPPAgent:
 
                 llm_response: LLMResult = self.llm.send_request(
                     messages=messages,
-                    max_tokens=None)
+                    reasoning=REASONING_EFFORT,
+                    max_tokens=MAX_ITERATION_TOKEN_LIMIT,
+                    stop=["<end_code>"]
+                )
                 self._update_tokens_used(llm_response)
                 print(f"{BLUE}LLM Response:\n{llm_response}{RESET}")
 
@@ -85,7 +90,7 @@ class MBPPAgent:
                 if extra.error:
                     user_context = self._update_user_context(
                         llm_response,
-                        "NO CODE HAS BEEN PROVIDED",
+                        "You must define src=function code and call run_tests(code=src) to check it.",
                         initial_user_context)
                     continue
                 code = extra.result
@@ -109,7 +114,7 @@ class MBPPAgent:
                 benchmark="mbpp",
                 success=True,
                 solution=result.stdout.strip(),
-                system_prompt=SYSTEM_PROMPT_MBPP,
+                system_prompt=system_prompt,
                 iterations=len(self.steps),
                 total_requests=sum([step.retries + 1 for step in self.steps]),
                 total_input_tokens=sum([step.input_tokens for step in self.steps]),
@@ -126,12 +131,12 @@ class MBPPAgent:
                 benchmark="mbpp",
                 success=False,
                 solution="",
-                system_prompt=SYSTEM_PROMPT_MBPP,
+                system_prompt=system_prompt,
                 iterations=len(self.steps),
                 total_requests=sum([step.retries + 1 for step in self.steps]),
                 total_input_tokens=sum([step.input_tokens for step in self.steps]),
                 total_output_tokens=sum([step.output_tokens for step in self.steps]),
-                total_time_seconds=sum([step.request_time_ms for step in self.steps]),
+                total_time_seconds=sum([(step.request_time_ms/1000) for step in self.steps]),
                 steps=self.steps,
                 error=str(e))
 
@@ -178,27 +183,32 @@ class MBPPAgent:
 
     def _update_user_context(self,
                              llm_response: LLMResult,
-                             result: SandboxResult,
+                             result: SandboxResult | str,
                              user_context: str) -> None:
-        # observation = (f"stdout: {result.stdout}\nstderr: {result.stderr}")
-        # if result.error:
-        #     observation += f"\nerror: {result.error}"
+
+        if isinstance(result, SandboxResult) and result.status == "ok":
+            sandbox_output = result.stdout.strip()
+        else:
+            sandbox_output = str(result)
+
         new_context = (
             f"{user_context}"
             f"\n\nAssisstant = {llm_response.content}"
-            f"\n\nObservation = {str(result)}"
-            f"You must find the answer in {self._allowed_token_limit()} tokens or less.")
-        if "'success': True" in str(result):
-            new_context += "\n\nDefine src and call final_answer(src) with the source code you just tested."
+            f"\n\nObservation = {sandbox_output}")
+
+        if "'success': True" in sandbox_output:
+            new_context += ("\n\nDefine src with the source code "
+                            "you just tested and call final_answer(src).")
+        else:
+            new_context += ("\n\nYou must fix the code and call "
+                            "run_tests(code=src) with the fixed code.")
         return new_context
         # print(f"{YELLOW}UPDATED PROMPT: \n{user_context}{RESET}")
 
     def _build_system_prompt(self) -> str:
-        tmp = (f"{SYSTEM_PROMPT_MBPP}\n\n"
+        tmp = (f"{MBPP_SYSTEM_PROMPT}\n\n"
                f"{self.sanbox.get_mcp_tools()}\n\n"
-               f"{EXAMPLE_MBPP}\n\n"
-               f"{RULES_MBPP}\n\n"
-               "You must follow the rules and use the tools provided.")
+               f"{MBPP_EXAMPLE}")
         print(f"{YELLOW}Initialized system prompt:\n{tmp}{RESET}")
         return tmp
 
