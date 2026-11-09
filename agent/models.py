@@ -25,6 +25,7 @@ class LLMResult(BaseModel):
     request_time_ms: float
     finish_reason: str | None = Field(default=None)
     raw_error: str | None = None
+    thought: str | None = None
 
 
 class MBPPTaskInput(BaseModel):

@@ -87,11 +87,16 @@ class SWEBenchAgentLoop:
         Update the context by adding the model output as assistant role
         and sandbox output as user role.
         """
+        if model_answer.thought:
+            assistant_context = (f"Thought:\n{model_answer.thought}\n\n"
+                                 f"Action:\n{model_answer.content}")
+        else:
+            assistant_context = (f"\n{model_answer.content}")
+
         # We can give this format to the model directly, it handles it.
         self.context.extend([{
             "role": "assistant",
-            "content": f"Thought:\n{model_answer.thought}\n\n"
-                       f"Action:\n{model_answer.content}"
+            "content": assistant_context
         },
         {
             "role": "user",
@@ -120,8 +125,12 @@ class SWEBenchAgentLoop:
 
     def _update_crashed_step(self, index: int, model_response: LLMResult) -> None:
         """Add the step that crashed due to buggy model output"""
-        model_answer = model_response.thought if model_response.thought else ""
-        model_answer += model_response.content if model_response else ""
+        if model_response:
+            model_answer = model_response.thought if model_response.thought else ""
+            model_answer += model_response.content if model_response.content else ""
+        else:
+            model_answer = ""
+
         self.steps.append(
             StepMetrics(
                 step=index,
@@ -177,8 +186,10 @@ class SWEBenchAgentLoop:
             error = ""
             observation = SandboxResult(status='error')
             try:
-                model_answer = self.provider.send_request(self.context,
-                                                          reasoning='low')
+                model_answer = self.provider.send_request(messages=self.context,
+                                                          reasoning='low',
+                                                          stop=["<end_code>"],
+                                                          timeout=30)
 
                 # Handle error in the model output.
                 if model_answer.status != LLMResultStatus.OK:
@@ -219,9 +230,11 @@ class SWEBenchAgentLoop:
             except Exception as e:
                 error = str(e)
                 break
-        
+
         # the last step the model did if it solved the task
         solution = observation.stdout if self.data.finished_task else ""
+        if not error and i == max_iterations:
+            error = "Reached the max_iterations"
 
         return SolutionOutput(
             task_id=task.instance_id,

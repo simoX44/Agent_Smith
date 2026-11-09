@@ -78,7 +78,8 @@ def extract_python(text: str) -> ExtractorOutput:
                  '#some code\n'
                  '"""')
 
-    return ExtractorOutput(result='\n'.join(matches),
+    # return only last python code found
+    return ExtractorOutput(result=matches[-1],
                            error=error)
 
 
