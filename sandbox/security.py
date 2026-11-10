@@ -205,4 +205,4 @@ def install_network_guard() -> None:
             raise PermissionError(
                 "Network access is blocked in the sandbox."
             )
-    return sys.addaudithook(audit)
+    sys.addaudithook(audit)
