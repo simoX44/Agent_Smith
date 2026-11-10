@@ -1,18 +1,29 @@
-import argparse
-from sandbox.config import SandboxConfig
-from sandbox.sandbox import Sandbox
-import json
-import sys
+try:
+    import argparse
+    from sandbox.config import SandboxConfig
+    from sandbox.sandbox import Sandbox
+    import json
+    import sys
 
-# ANSI escape codes
-RED = "\033[31m"
-GREEN = "\033[32m"
-BOLD = "\033[1m"
-RESET = "\033[0m"
+    # ANSI escape codes
+    RED = "\033[31m"
+    GREEN = "\033[32m"
+    BOLD = "\033[1m"
+    RESET = "\033[0m"
+except ImportError as e:
+    print(f"Failed to import required modules: {e}")
+    exit(1)
+except Exception as e:
+    print(f"An unexpected error occurred during initialization: {e}")
+    exit(1)
+except KeyboardInterrupt:
+    print("Execution interrupted by user.")
+    exit(1)
+
 
 def read_config(config_file: str) -> SandboxConfig:
     """Return validated JSON configuration or raise ValueError."""
-    
+
     try:
         with open(config_file, "r") as f:
             config_data = json.load(f)
@@ -101,10 +112,9 @@ def main() -> int:
                 print(
                     f"{RED}{BOLD}Sandbox cleanup failed:{RESET} {e}",
                     file=sys.stderr)
-                
+
                 if exit_code == 0:
                     exit_code = 1
-
     return exit_code
 
 

@@ -1,20 +1,20 @@
-from agent import (DockerManager, LocalManager, ServerArgs, SWEBenchTaskInput,
-                   load_task, get_server_args)
-from fastmcp import FastMCP
-import shlex
-import signal
-import sys
-import os
+try:
+    from agent import (
+        DockerManager, LocalManager, ServerArgs, SWEBenchTaskInput,
+        load_task, get_server_args)
+    from fastmcp import FastMCP
+    import shlex
+    import signal
+    import os
 
+    # Path of the repository inside the SWE-bench container. Agents (and tests)
+    # always use it; in local mode it is mapped to TESTBED_PATH on the host.
+    VIRTUAL_ROOT = "/testbed"
 
-# Path of the repository inside the SWE-bench container. Agents (and tests)
-# always use it; in local mode it is mapped to TESTBED_PATH on the host.
-VIRTUAL_ROOT = "/testbed"
-
-# Executed inside the container by edit_file.
-# The path, old_str and new_str arrive through sys.argv, never inside
-# the code itself, so quotes, backslashes, $ or newlines can't break it.
-EDIT_FILE_SCRIPT = """
+    # Executed inside the container by edit_file.
+    # The path, old_str and new_str arrive through sys.argv, never inside
+    # the code itself, so quotes, backslashes, $ or newlines can't break it.
+    EDIT_FILE_SCRIPT = """
 import sys
 
 path, old, new = sys.argv[1:4]
@@ -44,6 +44,15 @@ with open(path, "w", encoding="utf-8", newline="") as f:
     f.write(text.replace(old, new, 1))
 print(f"Successfully edited {path}")
 """
+except ImportError as e:
+    print(f"Failed to import required modules: {e}")
+    exit(1)
+except Exception as e:
+    print(f"An unexpected error occurred during initialization: {e}")
+    exit(1)
+except KeyboardInterrupt:
+    print("Execution interrupted by user.")
+    exit(1)
 
 
 class SWEBenchServer:

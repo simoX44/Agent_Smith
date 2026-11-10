@@ -1,31 +1,41 @@
-import asyncio
-import ast
-import sys
-import textwrap
-import os
-import json
+try:
+    import asyncio
+    import ast
+    import sys
+    import textwrap
+    import os
+    import json
 
-from fastmcp import FastMCP
+    from fastmcp import FastMCP
 
-from agent.docker_manager import DockerManager
-from agent.models import MBPPTaskInput
-from agent.parsing import ServerArgs, get_server_args, load_task
+    from agent.docker_manager import DockerManager
+    from agent.models import MBPPTaskInput
+    from agent.parsing import ServerArgs, get_server_args, load_task
 
-mcp = FastMCP("Agent Smith: MBPP Tools")
+    mcp = FastMCP("Agent Smith: MBPP Tools")
 
-RED = "\033[91m"
-GREEN = "\033[92m"
-RESET = "\033[0m"
-YELLOW = "\033[93m"
+    RED = "\033[91m"
+    GREEN = "\033[92m"
+    RESET = "\033[0m"
+    YELLOW = "\033[93m"
 
-TEST_TIMEOUT_SECONDS = 10
-TIMEOUT_EXIT_CODE = 124
-MAX_OUTPUT_CHARS = 600
-TRACEBACK_TAIL_LINES = 6
+    TEST_TIMEOUT_SECONDS = 10
+    TIMEOUT_EXIT_CODE = 124
+    MAX_OUTPUT_CHARS = 600
+    TRACEBACK_TAIL_LINES = 6
 
-DOCKER_IMAGE = "python:3.11-slim"
-DOCKER_WORKDIR = "/"
-DOCKER_CONTAINER_NAME = "mbpp_tools_container"
+    DOCKER_IMAGE = "python:3.11-slim"
+    DOCKER_WORKDIR = "/"
+    DOCKER_CONTAINER_NAME = "mbpp_tools_container"
+except ImportError as e:
+    print(f"Failed to import required modules: {e}")
+    exit(1)
+except Exception as e:
+    print(f"An unexpected error occurred during initialization: {e}")
+    exit(1)
+except KeyboardInterrupt:
+    print("Execution interrupted by user.")
+    exit(1)
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -249,7 +259,8 @@ def main() -> None:
     except KeyboardInterrupt:
         mcp_print(f"{RED}Shutting down MBPP Tools...{RESET}")
     finally:
-        tools.stop()
+        if tools:
+            tools.stop()
         if args.transport == "stdio":
             os._exit(0)  # Exit immediately for stdio transport
 
@@ -263,6 +274,5 @@ if __name__ == "__main__":
     except Exception as e:
         mcp_print(f"{RED}Unexpected Error Accured: {e}{RESET}")
         sys.exit(1)
-    except BaseException:
-        mcp_print("EXIT")
-        sys.exit(0)
+    except KeyboardInterrupt:
+        print("Execution interrupted by user.")
