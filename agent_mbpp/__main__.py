@@ -4,20 +4,26 @@ from agent_mbpp.agent_mbpp_loop import MBPPAgent
 
 
 def main():
-    args: Args = get_args()
-    api_keys = get_api_keys(args.provider_url)
-    agent = MBPPAgent(model_name=args.model_name,
-                      provider_url=args.provider_url,
-                      api_keys=api_keys,
-                      args=args)
-    solution = agent.run_task_from_file(task_file=args.task_file)
-    agent.save_solution_to_file(solution, output_file=args.output)
-    agent.stop()  # Ensure the sandbox is stopped after execution
+    try:
+        args: Args = get_args()
+        api_keys = get_api_keys(args.provider_url)
+        agent = MBPPAgent(
+            model_name=args.model_name,
+            provider_url=args.provider_url,
+            api_keys=api_keys,
+            args=args)
+        solution = agent.run_task_from_file(task_file=args.task_file)
+        agent.save_solution_to_file(solution, output_file=args.output)
+    finally:
+        agent.stop()  # Ensure the sandbox is stopped after execution
+
 
 if __name__ == "__main__":
     try:
         main()
     except AgentError as e:
         print(e)
-    # except Exception as e:
-    #     print(f"An unexpected error occurred: {e}")
+    except Exception as e:
+        print(f"An unexpected error occurred: {e}")
+    except KeyboardInterrupt:
+        print("Execution interrupted by user.")

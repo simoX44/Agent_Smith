@@ -249,7 +249,8 @@ def main() -> None:
     except KeyboardInterrupt:
         mcp_print(f"{RED}Shutting down MBPP Tools...{RESET}")
     finally:
-        tools.stop()
+        if tools:
+            tools.stop()
         if args.transport == "stdio":
             os._exit(0)  # Exit immediately for stdio transport
 
@@ -263,6 +264,3 @@ if __name__ == "__main__":
     except Exception as e:
         mcp_print(f"{RED}Unexpected Error Accured: {e}{RESET}")
         sys.exit(1)
-    except BaseException:
-        mcp_print("EXIT")
-        sys.exit(0)
