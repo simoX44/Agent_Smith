@@ -82,9 +82,8 @@ class DockerManager:
         command: str | list[str],
         workdir=None,
         timeout: int = 10,
-        max_bytes: int = 10_000,
+        max_bytes: int | None = 10_000,
         tries: int=0,
-        no_error: bool = False,
     ) -> dict[str, str | int]:
         """
         Execute the given command inside the container object,
@@ -164,9 +163,6 @@ class DockerManager:
                                      timeout=timeout,
                                      max_bytes=max_bytes,
                                      tries=tries + 1)
-
-        if no_error:
-            errors = ""
 
         return {"output": output,
                 "errors": errors,
