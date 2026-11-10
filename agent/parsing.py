@@ -122,7 +122,7 @@ def get_server_args() -> ServerArgs:
 
     args = parser.parse_args()
     result = ServerArgs(**vars(args))
-    print(f"MCP Server args: {result}", file=sys.stderr)
+    # print(f"MCP Server args: {result}", file=sys.stderr)
     return result
 
 

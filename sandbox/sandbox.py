@@ -439,8 +439,6 @@ class Sandbox:
                     raise error
 
                 if response.get("type") == "mcp_response":
-                    # if the model want the tool call
-                    # output to be used/stored
                     return response["result"]
 
                 raise RuntimeError("Invalid response from sandbox parent.") 
@@ -486,7 +484,7 @@ class Sandbox:
             "__import__", "input", "memoryview",
             "__loader__", "__spec__",
             "getattr", "setattr", "delattr",
-            "vars", "globals", "locals", "dir",
+            "vars", "globals", "locals",
             "help", "breakpoint", "exit", "quit",
         }       
         # Build a separate builtin namespace for generated code.
@@ -551,7 +549,7 @@ class Sandbox:
         result = SandboxResult(status="ok")
 
         try:
-            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture):
+            with redirect_stdout(stdout_capture), redirect_stderr(stderr_capture): #type: ignore
                 install_filesystem_guard(self.config.allowed_directories)
                 install_network_guard()
                 install_process_guard()
