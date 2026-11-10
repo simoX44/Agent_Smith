@@ -7,6 +7,10 @@ import sys
 import os
 
 
+# Path of the repository inside the SWE-bench container. Agents (and tests)
+# always use it; in local mode it is mapped to TESTBED_PATH on the host.
+VIRTUAL_ROOT = "/testbed"
+
 # Executed inside the container by edit_file.
 # The path, old_str and new_str arrive through sys.argv, never inside
 # the code itself, so quotes, backslashes, $ or newlines can't break it.
@@ -57,12 +61,12 @@ class SWEBenchServer:
 
         if not docker_image:
             try:
-                self.workdir = os.environ["TESTBED_PATH"]
+                self.workdir = os.path.abspath(os.environ["TESTBED_PATH"])
             except KeyError:
                 raise KeyError("TESTBED_PATH not found.")
             self.manager = LocalManager(self.workdir)
         else:
-            self.workdir = "/testbed"
+            self.workdir = VIRTUAL_ROOT
             self.manager = DockerManager(docker_image, self.workdir)
 
         # initialise the server
@@ -122,6 +126,21 @@ class SWEBenchServer:
                 "exit $rc"
         )
 
+    def _host_path(self, path: str) -> str:
+        """Map a /testbed/... path to the real workdir (identity in docker mode)"""
+        if not path or self.workdir == VIRTUAL_ROOT:
+            return path
+        norm = os.path.normpath(path)
+        if norm == VIRTUAL_ROOT or norm.startswith(VIRTUAL_ROOT + "/"):
+            return self.workdir + norm[len(VIRTUAL_ROOT):]
+        return path
+
+    def _virtual_paths(self, text: str) -> str:
+        """Show host paths as /testbed/... so the agent sees consistent paths"""
+        if self.workdir == VIRTUAL_ROOT:
+            return text
+        return text.replace(self.workdir, VIRTUAL_ROOT)
+
     def _build_tools(self):
         """Build the tools that the server will procure to clients"""
 
@@ -177,7 +196,7 @@ class SWEBenchServer:
                     "-o", "-type", ftype, "-name", pattern, "-print"]
 
         def _to_str(output: str, errors: str, exit_code: int):
-            return f"{output}\n\n{errors}\n\n{exit_code}"
+            return self._virtual_paths(f"{output}\n\n{errors}\n\n{exit_code}")
 
         ############# File system tools #############
         @self.server.tool
@@ -197,6 +216,7 @@ class SWEBenchServer:
             The "<line_number>: " prefix is NOT in the file. Remove it when
             you copy text into edit_file's old_str.
             """
+            filepath = self._host_path(filepath)
             if start_line <= 0 or end_line <= 0:
                 return "Error: Line need to be superior to 0"
 
@@ -233,6 +253,7 @@ class SWEBenchServer:
             If it fails, re-read the lines with read_file and retry with
             corrected old_str. Do not retry the same call unchanged.
             """
+            filepath = self._host_path(filepath)
 
             # list form: no shell, each argument reaches python untouched
             docker_output = self.manager.exec_command(
@@ -252,6 +273,7 @@ class SWEBenchServer:
 
             pattern: shell glob matched on the file name only, not the path.
             """
+            directory = self._host_path(directory)
 
             docker_output = self.manager.exec_command(
                 _find_cmd(directory, "f", pattern), workdir=directory
@@ -270,6 +292,7 @@ class SWEBenchServer:
 
             pattern: shell glob matched on the directory name only.
             """
+            directory = self._host_path(directory)
 
             docker_output = self.manager.exec_command(
                 _find_cmd(directory, "d", pattern), workdir=directory
@@ -346,26 +369,20 @@ class SWEBenchServer:
             line: optional, keep only matches on this line of filepath.
             Output: "file:line content".
             """
+            filepath = self._host_path(filepath)
+            if line == 0:
+                line = 1
 
             # -w matches whole words only: "foo" won't match "foobar"
             # -F treats name as plain text, not a regex
 
             pattern = r'(?<!class\s)(?<!def\s)\b' + name
 
-            # search in the given file, or in the whole codebase
-            if filepath:
-                command = ["grep", "-HnP", pattern, filepath]
-            else:
-                command = ["grep", "-rnP", "--include=*.py", pattern, self.workdir]
+            # search in all the files
+            command = ["grep", "-rnP", "--include=*.py", pattern, self.workdir]
             output = self.manager.exec_command(command,
                                                workdir=os.path.dirname(filepath))
 
-            # keep only the matches on the given line (file:line:content)
-            if line:
-                output["output"] = "\n".join(
-                    l for l in output["output"].splitlines()
-                    if l.split(":", 2)[1:2] == [str(line)]
-                )
 
             output["output"] = format_code_tools_output(output["output"])
             return _to_str(**output)
@@ -436,6 +453,7 @@ class SWEBenchServer:
             servers.
             Returns stdout, stderr and exit code.
             """
+            workdir = self._host_path(workdir)
 
             docker_output = self.manager.exec_command(command, workdir=workdir)
             return _to_str(**docker_output)

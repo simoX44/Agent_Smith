@@ -34,7 +34,7 @@ class Sandbox:
         config: SandboxConfig,
         mcp_stdio: str | None = None,
         mcp_server: str | None = None,
-        max_output_bytes: int = 2000
+        max_output_bytes: int = 10000
     ) -> None:
         """Store execution limits and an optional MCP connection target."""
         if mcp_stdio and mcp_server:

@@ -14,12 +14,12 @@ Stdio mode (Content-Length framing):
 import argparse
 import sys
 
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 
-def build_server(host: str = "localhost", port: int = 8080) -> FastMCP:
+def build_server() -> FastMCP:
     """Create the MCP server with tools registered."""
-    mcp = FastMCP("test-mcp-server", host=host, port=port)
+    mcp = FastMCP("test-mcp-server")
 
     @mcp.tool()
     def add(a: int, b: int) -> str:
@@ -46,12 +46,11 @@ def main():
     parser.add_argument("--port", type=int, default=8080, help="HTTP port (default: 8080)")
 
     args = parser.parse_args()
+    mcp = build_server()
 
     if args.http:
-        mcp = build_server(host="localhost", port=args.port)
-        mcp.run(transport="streamable-http")
+        mcp.run(transport="streamable-http", host="localhost", port=args.port)
     elif args.stdio:
-        mcp = build_server()
         mcp.run(transport="stdio")
     else:
         print("Specify --http or --stdio")
