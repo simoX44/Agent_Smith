@@ -3,6 +3,7 @@ import ast
 import sys
 import textwrap
 import os
+import json
 
 from fastmcp import FastMCP
 
@@ -149,7 +150,9 @@ class MBPPTools:
                 "test_list=[\"assert add(1, 2) == 3\"]")
 
             def _build_output_str(status: bool, result: str) -> str:
-                return str({"success": status, "output": result})
+                if not result:
+                    result = "No output"
+                return json.dumps({"success": status, "output": result})
 
             try:
                 # Getting the tests
