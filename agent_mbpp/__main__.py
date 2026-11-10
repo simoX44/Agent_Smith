@@ -10,7 +10,8 @@ def main():
                       provider_url=args.provider_url,
                       api_keys=api_keys,
                       args=args)
-    agent.run_task_from_file(task_file=args.task_file, output_file=args.output)
+    solution = agent.run_task_from_file(task_file=args.task_file)
+    agent.save_solution_to_file(solution, output_file=args.output)
     agent.stop()  # Ensure the sandbox is stopped after execution
 
 if __name__ == "__main__":

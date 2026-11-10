@@ -3,6 +3,7 @@ import ast
 import sys
 import textwrap
 import os
+import json
 
 from fastmcp import FastMCP
 
@@ -13,12 +14,18 @@ from agent.parsing import ServerArgs, get_server_args, load_task
 mcp = FastMCP("Agent Smith: MBPP Tools")
 
 RED = "\033[91m"
+GREEN = "\033[92m"
 RESET = "\033[0m"
+YELLOW = "\033[93m"
 
 TEST_TIMEOUT_SECONDS = 10
 TIMEOUT_EXIT_CODE = 124
 MAX_OUTPUT_CHARS = 600
 TRACEBACK_TAIL_LINES = 6
+
+DOCKER_IMAGE = "python:3.11-slim"
+DOCKER_WORKDIR = "/"
+DOCKER_CONTAINER_NAME = "mbpp_tools_container"
 
 
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
@@ -33,21 +40,50 @@ def _tail(text: str, lines: int = TRACEBACK_TAIL_LINES) -> str:
     return "\n".join(text.strip().splitlines()[-lines:])
 
 
+def mcp_print(message: str, status: str = "") -> None:
+    """Print a message to the MCP console."""
+    if status == "error":
+        print(f"{RED}{message}{RESET}", file=sys.stderr)
+    elif status == "success":
+        print(f"{GREEN}{message}{RESET}")
+    elif status == "log":
+        print(f"{YELLOW}{message}{RESET}")
+    else:
+        print(message, file=sys.stderr)
+
+
 class MBPPTools:
     """MCP tools for checking an MBPP solution inside a Docker container."""
 
     def __init__(self, task: MBPPTaskInput | None = None) -> None:
         self.task = task
-        self.container = DockerManager(
-            docker_image="python:3.11-slim",
-            workdir="/",
-            name="mbpp_tools_container",
-        )
+        self.container: DockerManager = self._init_container()
         self.register_tools()
+
+    def _init_container(self) -> DockerManager:
+        """Initialize the Docker container with the necessary packages."""
+        name = DOCKER_CONTAINER_NAME
+        for i in range(3):  # Retry up to 3 times
+            mcp_print(f"Attempting to initialize Docker container {name}",
+                      "log")
+            try:
+                container = DockerManager(
+                    docker_image=DOCKER_IMAGE,
+                    workdir=DOCKER_WORKDIR,
+                    name=name)
+                mcp_print(f"Successfully initialized Docker container {name}",
+                          "success")
+                return container
+            except Exception as e:
+                if i == 2:  # Last attempt
+                    raise
+                mcp_print(f"Initializing Docker container failed: {e}. Retrying...", "error")
+                name = f"{DOCKER_CONTAINER_NAME}_{i + 1}"
 
     def _build_script(self, code: str, test: str) -> str:
         """Join the test imports, the solution and one test case."""
-        imports = "\n".join(self.task.test_imports) if self.task and self.task.test_imports else ""
+        imports = ("\n".join(self.task.test_imports) if self.task
+                   and self.task.test_imports else "")
         parts = [
             imports,
             textwrap.dedent(code).strip("\n"),
@@ -94,7 +130,7 @@ class MBPPTools:
         @mcp.tool()
         def run_tests(code: str,
                       test_list: list[str] | None = None
-                      ) -> dict[str, str | bool]:
+                      ) -> str:
             """Run a solution against the task's test cases.
 
             Args:
@@ -107,27 +143,38 @@ class MBPPTools:
                 A string starting with PASSED or FAILED. On failure it shows
                 the first failing test and the end of its error message.
             """
+            no_task_msg = (
+                "FAILED: no tests are provided. "
+                "You must use test_list argument to specify tests. "
+                "Example: run_tests(code=src, "
+                "test_list=[\"assert add(1, 2) == 3\"]")
+
+            def _build_output_str(status: bool, result: str) -> str:
+                if not result:
+                    result = "No output"
+                return json.dumps({"success": status, "output": result})
+
             try:
+                # Getting the tests
                 if test_list is None or not test_list:
                     if self.task is None or not self.task.test_list:
-                        return {
-                            "success": False,
-                            "output": (
-                                "FAILED: no tests are provided. "
-                                "You must use test_list argument to specify tests. "
-                                "Example: run_tests(code=src, test_list=[\"assert add(1, 2) == 3\"]")}
+                        return _build_output_str(False, no_task_msg)
                     else:
                         tests = self.task.test_list
                 else:
                     tests = test_list
+
+                # Running the tests
                 result = self._check(code, tests)
+
+                # Returning the result
                 if result.startswith("PASSED"):
-                    return {"success": True, "output": result}
+                    return _build_output_str(True, result)
                 else:
-                    return {"success": False, "output": result}
+                    return _build_output_str(False, result)
             except Exception as e:
-                return {"success": False,
-                        "output": _truncate(f"FAILED: tool error: {e}")}
+                msg = _truncate(f"FAILED: tool error: {e}")
+                return _build_output_str(False, msg)
 
     def stop(self) -> None:
         """Shut down the Docker container."""
@@ -153,14 +200,14 @@ class MBPPTools:
 #         "assert find_Element([1,2,3,4],[[0,1],[0,2]],1,2) == 3",
 #         "assert find_Element([1,2,3,4,5,6],[[0,1],[0,2]],1,1) == 1"]
 #     result = tools._check(code, tests)
-#     print(result)
+#     mcp_print(result)
 #     tools.stop()
 
 
 def main() -> None:
     args: ServerArgs = get_server_args()
     if args.task_file:
-        print(f"Loading task from {args.task_file}...")
+        mcp_print(f"Loading task from {args.task_file}...")
         task = load_task(args.task_file, "mbpp")
         tools = MBPPTools(task)
     else:
@@ -177,7 +224,7 @@ def main() -> None:
         else:
             mcp.run(show_banner=False)
     except KeyboardInterrupt:
-        print(f"{RED}Shutting down MBPP Tools...{RESET}", file=sys.stderr)
+        mcp_print(f"{RED}Shutting down MBPP Tools...{RESET}")
     finally:
         tools.stop()
         if args.transport == "stdio":
@@ -190,3 +237,9 @@ if __name__ == "__main__":
         main()
     except asyncio.exceptions.CancelledError:
         pass
+    except Exception as e:
+        mcp_print(f"{RED}Unexpected Error Accured: {e}{RESET}")
+        sys.exit(1)
+    except BaseException:
+        mcp_print("EXIT")
+        sys.exit(0)
