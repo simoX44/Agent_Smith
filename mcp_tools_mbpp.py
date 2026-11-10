@@ -59,6 +59,8 @@ class MBPPTools:
         self.task = task
         self.container: DockerManager = self._init_container()
         self.register_tools()
+        self.register_prompt()
+        self.register_resource()
 
     def _init_container(self) -> DockerManager:
         """Initialize the Docker container with the necessary packages."""
@@ -175,6 +177,27 @@ class MBPPTools:
             except Exception as e:
                 msg = _truncate(f"FAILED: tool error: {e}")
                 return _build_output_str(False, msg)
+
+    def register_prompt(self) -> None:
+        """Register a prompt for the run_tests tool."""
+
+        @mcp.prompt
+        def a_prompt():
+            """Check if a function passes all the tests."""
+            return (
+                "You are given a Python function and a list of test cases. "
+                "Your task is to determine whether the function passes all the tests. "
+                "If it does, return 'PASSED'. If it fails any test, return 'FAILED' "
+                "followed by the first failing test and the error message."
+            )
+
+    def register_resource(self):
+        """Register a resource for the MBPPTools."""
+
+        @mcp.resource("resource://greeting")
+        def a_resource():
+            """A simple resource that returns a greeting message."""
+            return "Hello from MBPPTools! RESOURCE is working."
 
     def stop(self) -> None:
         """Shut down the Docker container."""
