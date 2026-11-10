@@ -1,9 +1,7 @@
 import time
 import tiktoken
 
-from openai import (
-    OpenAI, RateLimitError, AuthenticationError,
-    APIConnectionError, OpenAIError)
+from openai import (OpenAI, APIStatusError, AuthenticationError, OpenAIError)
 
 from agent.error import LLMError
 from agent.models import LLMResult, LLMResultStatus
@@ -69,22 +67,21 @@ class LLM:
                                                      timeout)
                 self._update_token_limits(result)
                 return result
-            except RateLimitError as e:
-                print(f"{RED}Rate limit error with API key index "
+            except AuthenticationError as e:
+                print(f"{RED}Authentication error with API key index "
                       f"{self.active_api_key_index}: {e}{RESET}")
+                self._ban_current_key()           # permanent
+                self._rotate_api_key()
+            except APIStatusError as e:
+                print(f"{RED}API status error with API key index "
+                      f"{self.active_api_key_index}: {e}{RESET}")
+
                 self.ratelimit_counter[self.active_api_key_index] += 1
                 if self.ratelimit_counter[self.active_api_key_index] > RATE_LIMIT_THRESHOLD:
                     self._ban_current_key()           # permanent
                 self._rotate_api_key()            # no permanent ban
                 if self.attempts % len(self.api_keys) == 0:
                     time.sleep(min(2 ** (self.attempts // len(self.api_keys)), 10))
-            except AuthenticationError as e:
-                print(f"{RED}Authentication error with API key index "
-                      f"{self.active_api_key_index}: {e}{RESET}")
-                self._ban_current_key()           # permanent
-                self._rotate_api_key()
-            except APIConnectionError as e:
-                raise LLMError(f"Could not connect: {e.__cause__}") from e
             except OpenAIError as e:
                 raise LLMError(f"OpenAI error: {e}") from e
         raise LLMError("Max retries exceeded. "
