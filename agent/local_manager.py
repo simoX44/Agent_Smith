@@ -28,7 +28,8 @@ class LocalManager:
         command: str | list[str],
         workdir=None,
         timeout: int = 10,
-        max_bytes: int = 10_000,
+        max_bytes: int | None = 19_000,
+        tries: int = 0,
     ) -> dict[str, str | int]:
         """
         Execute the given command in the host,
@@ -73,14 +74,15 @@ class LocalManager:
         exit_code = out.returncode
         truncated_err, truncated_out = False, False
 
-        n = len(out.stdout)
-        if n > max_bytes:
-            output = output[n - max_bytes: n]
-            truncated_out = True
-        n = len(out.stderr)
-        if n > max_bytes:
-            errors = errors[n - max_bytes: n]
-            truncated_err = True
+        if max_bytes:
+            n = len(out.stdout)
+            if n > max_bytes:
+                output = output[n - max_bytes: n]
+                truncated_out = True
+            n = len(out.stderr)
+            if n > max_bytes:
+                errors = errors[n - max_bytes: n]
+                truncated_err = True
 
         if truncated_out:
             output += f"\n[Output too long, returned the last {max_bytes} bytes]"
