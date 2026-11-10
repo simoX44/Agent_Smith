@@ -79,7 +79,12 @@ def extract_python(text: str) -> ExtractorOutput:
                  '"""')
 
     # return only last python code found
-    return ExtractorOutput(result=matches[-1],
+    try:
+        tmp = matches[-1]
+    except IndexError:
+        tmp = ""
+
+    return ExtractorOutput(result=tmp,
                            error=error)
 
 
